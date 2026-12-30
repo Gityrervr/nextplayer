@@ -614,7 +614,6 @@
     <string name="import_bookmarks_hint">Paste JSON or lines like:\n05:30 Theorem 1\n01:02:15 Proof</string>
     <string name="import_from_file">Pick file</string>
     <string name="paste_clipboard">Paste</string>
-    <string name="import_action">Import</string>
     <string name="bookmarks_detected_count">%1$d bookmark(s) ready to import</string>
     <string name="bookmarks_imported_count">Imported %1$d bookmark(s)</string>
     <string name="bookmarks_import_empty">No valid bookmarks found</string>
