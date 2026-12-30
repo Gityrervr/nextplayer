@@ -255,19 +255,20 @@ fun exportBookmarksAsJson(
 
 fun exportBookmarksAsMarkdown(bookmarks: List<LectureBookmark>, title: String? = null): String =
     buildString {
-    val heading = title?.takeIf { it.isNotBlank() }?.let { "# Bookmarks — $it" } ?: "# Bookmarks"
-    appendLine(heading)
-    appendLine()
-    bookmarks.sortedBy { it.positionMs }.forEach { bookmark ->
-        val ts = formatBookmarkTimestamp(bookmark.positionMs)
-        val label = bookmark.label.trim()
-        if (label.isNotEmpty()) {
-            appendLine("- $ts $label")
-        } else {
-            appendLine("- $ts")
+        val heading = title?.takeIf { it.isNotBlank() }?.let { "# Bookmarks — $it" }
+            ?: "# Bookmarks"
+        appendLine(heading)
+        appendLine()
+        bookmarks.sortedBy { it.positionMs }.forEach { bookmark ->
+            val ts = formatBookmarkTimestamp(bookmark.positionMs)
+            val label = bookmark.label.trim()
+            if (label.isNotEmpty()) {
+                appendLine("- $ts $label")
+            } else {
+                appendLine("- $ts")
+            }
         }
-    }
-}.trimEnd()
+    }.trimEnd()
 
 fun LectureBookmark.toBridgeJson(): JsonObject = buildJsonObject {
     put(
