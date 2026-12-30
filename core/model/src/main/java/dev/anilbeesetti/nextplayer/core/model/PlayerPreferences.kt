@@ -62,6 +62,14 @@ data class PlayerPreferences(
     val applyEmbeddedStyles: Boolean = true,
     // Vertical distance from the default subtitle spot, as a fraction of the player height.
     val subtitleOffsetY: Float = 0f,
+
+    // Skip Silence Preferences
+    val skipSilenceThreshold: Float = DEFAULT_SKIP_SILENCE_THRESHOLD,
+    val skipSilenceSpeed: Float = DEFAULT_SKIP_SILENCE_SPEED,
+    val skipSilenceMarginBeforeMs: Int = DEFAULT_SKIP_SILENCE_MARGIN_BEFORE_MS,
+    val skipSilenceMarginAfterMs: Int = DEFAULT_SKIP_SILENCE_MARGIN_AFTER_MS,
+    val skipSilenceDirectSkipEnabled: Boolean = true,
+    val skipSilenceMinGapForDirectSkipMs: Long = DEFAULT_SKIP_SILENCE_DIRECT_SKIP_GAP_MS,
 ) {
 
     companion object {
@@ -71,5 +79,10 @@ data class PlayerPreferences(
         const val DEFAULT_BRIGHTNESS_GESTURE_SENSITIVITY = 0.50f
         const val DEFAULT_SUBTITLE_TEXT_SIZE = 20
         const val DEFAULT_CONTROLLER_AUTO_HIDE_TIMEOUT = 4
+        const val DEFAULT_SKIP_SILENCE_THRESHOLD = 0.005f
+        const val DEFAULT_SKIP_SILENCE_SPEED = 4.0f
+        const val DEFAULT_SKIP_SILENCE_MARGIN_BEFORE_MS = 50
+        const val DEFAULT_SKIP_SILENCE_MARGIN_AFTER_MS = 100
+        const val DEFAULT_SKIP_SILENCE_DIRECT_SKIP_GAP_MS = 5000L
     }
 }

@@ -31,14 +31,17 @@ import dev.anilbeesetti.nextplayer.core.common.extensions.isTelevision
 import dev.anilbeesetti.nextplayer.core.ui.components.requestFocusUntilLanded
 import dev.anilbeesetti.nextplayer.core.ui.components.thenIf
 import dev.anilbeesetti.nextplayer.feature.player.state.ControlsVisibilityState
+import dev.anilbeesetti.nextplayer.feature.player.state.PlaybackParametersState
 import dev.anilbeesetti.nextplayer.feature.player.state.SeekGestureState
 import dev.anilbeesetti.nextplayer.feature.player.state.TapGestureState
 import dev.anilbeesetti.nextplayer.feature.player.state.VideoZoomAndContentScaleState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberChaptersState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberMediaPresentationState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberMetadataState
+import dev.anilbeesetti.nextplayer.feature.player.state.rememberPlaybackParametersState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberPlayerKeyInputState
 import dev.anilbeesetti.nextplayer.feature.player.ui.DpadSeekIndicator
+import dev.anilbeesetti.nextplayer.feature.player.ui.FloatingPlayerControls
 import dev.anilbeesetti.nextplayer.feature.player.ui.OverlayShowView
 import dev.anilbeesetti.nextplayer.feature.player.ui.OverlayView
 import dev.anilbeesetti.nextplayer.feature.player.ui.PlayerGestureIndicators
@@ -59,6 +62,10 @@ internal fun MediaPlayerControls(
     onPictureInPictureClick: () -> Unit,
     modifier: Modifier = Modifier,
     dpadUpDown: Int? = null,
+    playbackParametersState: PlaybackParametersState = rememberPlaybackParametersState(
+        player = player,
+    ),
+    isInPictureInPictureMode: Boolean = false,
 ) {
     val playerPreferences = state.playerPreferences
     val metadataState = rememberMetadataState(player = player)
@@ -178,6 +185,19 @@ internal fun MediaPlayerControls(
                         focusRequester(focusRequester = middleControlsFocusRequester)
                             .onFocusChanged { isMiddleControlsFocused = it.hasFocus }
                     },
+                    playbackParametersState = playbackParametersState,
+                )
+            }
+
+            if (
+                !isInPictureInPictureMode &&
+                !controlsVisibilityState.controlsLocked &&
+                overlayView == null
+            ) {
+                FloatingPlayerControls(
+                    player = player,
+                    playbackParametersState = playbackParametersState,
+                    onOpenSkipSilenceSettings = { showOverlay(OverlayView.PLAYBACK_SPEED) },
                 )
             }
 
@@ -193,6 +213,8 @@ internal fun MediaPlayerControls(
                         controlsVisibilityState.showControls()
                     }
                 },
+                playbackParametersState = playbackParametersState,
+                playerPreferences = playerPreferences,
                 videoDecoderMode = state.decoderServiceState.videoMode,
                 audioDecoderMode = state.decoderServiceState.audioMode,
                 videoContentScale = videoZoomAndContentScaleState.videoContentScale,
@@ -210,6 +232,7 @@ internal fun MediaPlayerControls(
                 },
                 onVideoContentScaleChanged =
                     videoZoomAndContentScaleState::onVideoContentScaleChanged,
+                onUpdateSkipSilenceConfig = { onAction(it) },
             )
         }
     }

@@ -91,6 +91,8 @@ class PlayerViewModel(
             is PlayerAction.OnVideoZoomEvent -> onVideoZoomEvent(action.event)
 
             is PlayerAction.OnSubtitleOptionEvent -> onSubtitleOptionEvent(action.event)
+
+            is PlayerAction.UpdateSkipSilenceConfig -> updateSkipSilenceConfig(action)
         }
     }
 
@@ -189,6 +191,25 @@ class PlayerViewModel(
             )
         }
     }
+
+    private fun updateSkipSilenceConfig(action: PlayerAction.UpdateSkipSilenceConfig) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences { prefs ->
+                prefs.copy(
+                    skipSilenceThreshold = action.threshold ?: prefs.skipSilenceThreshold,
+                    skipSilenceSpeed = action.silenceSpeed ?: prefs.skipSilenceSpeed,
+                    skipSilenceMarginBeforeMs =
+                        action.marginBeforeMs ?: prefs.skipSilenceMarginBeforeMs,
+                    skipSilenceMarginAfterMs =
+                        action.marginAfterMs ?: prefs.skipSilenceMarginAfterMs,
+                    skipSilenceDirectSkipEnabled =
+                        action.directSkipEnabled ?: prefs.skipSilenceDirectSkipEnabled,
+                    skipSilenceMinGapForDirectSkipMs =
+                        action.minGapForDirectSkipMs ?: prefs.skipSilenceMinGapForDirectSkipMs,
+                )
+            }
+        }
+    }
 }
 
 @Stable
@@ -214,4 +235,12 @@ sealed interface PlayerAction {
     data object ToggleTimeDisplay : PlayerAction
     data class OnVideoZoomEvent(val event: VideoZoomEvent) : PlayerAction
     data class OnSubtitleOptionEvent(val event: SubtitleOptionsEvent) : PlayerAction
+    data class UpdateSkipSilenceConfig(
+        val threshold: Float? = null,
+        val silenceSpeed: Float? = null,
+        val marginBeforeMs: Int? = null,
+        val marginAfterMs: Int? = null,
+        val directSkipEnabled: Boolean? = null,
+        val minGapForDirectSkipMs: Long? = null,
+    ) : PlayerAction
 }

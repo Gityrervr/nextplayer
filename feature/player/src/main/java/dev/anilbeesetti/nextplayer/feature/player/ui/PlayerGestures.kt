@@ -1,5 +1,6 @@
 package dev.anilbeesetti.nextplayer.feature.player.ui
 
+import androidx.annotation.OptIn
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,22 +23,33 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.util.UnstableApi
 import dev.anilbeesetti.nextplayer.feature.player.extensions.detectCustomHorizontalDragGestures
 import dev.anilbeesetti.nextplayer.feature.player.extensions.detectCustomTransformGestures
 import dev.anilbeesetti.nextplayer.feature.player.extensions.detectCustomVerticalDragGestures
 import dev.anilbeesetti.nextplayer.feature.player.extensions.detectSubtitleDragGestures
 import dev.anilbeesetti.nextplayer.feature.player.state.ControlsVisibilityState
 import dev.anilbeesetti.nextplayer.feature.player.state.PictureInPictureState
+import dev.anilbeesetti.nextplayer.feature.player.state.PlaybackParametersState
 import dev.anilbeesetti.nextplayer.feature.player.state.SeekGestureState
 import dev.anilbeesetti.nextplayer.feature.player.state.SubtitlePositionState
 import dev.anilbeesetti.nextplayer.feature.player.state.TapGestureState
 import dev.anilbeesetti.nextplayer.feature.player.state.VideoZoomAndContentScaleState
 import dev.anilbeesetti.nextplayer.feature.player.state.VolumeAndBrightnessGestureState
+import kotlin.math.abs
 
 // Extra reach around the drawn subtitle text so a fingertip does not have to be pixel-exact.
 private val SUBTITLE_TOUCH_PADDING = 16.dp
+private val TWO_FINGER_SPEED_STEP_DISTANCE = 18.dp
 
-@OptIn(ExperimentalLayoutApi::class)
+private enum class TwoFingerGestureMode {
+    UNDECIDED,
+    PLAYBACK_SPEED,
+    ZOOM_PAN,
+}
+
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerGestures(
     modifier: Modifier = Modifier,
@@ -50,6 +62,7 @@ fun PlayerGestures(
     subtitlePositionState: SubtitlePositionState,
     hasSubtitles: Boolean,
     canRepositionSubtitles: Boolean,
+    playbackParametersState: PlaybackParametersState? = null,
 ) {
     // Read lazily: the cue can end mid-drag and must not restart the gesture handlers.
     val currentHasSubtitles by rememberUpdatedState(hasSubtitles)
@@ -59,6 +72,7 @@ fun PlayerGestures(
     val gestureInsets = WindowInsets.systemGestures.union(WindowInsets.systemBarsIgnoringVisibility)
     val density = LocalDensity.current
     val subtitleTouchPaddingPx = with(density) { SUBTITLE_TOUCH_PADDING.toPx() }
+    val speedStepDistancePx = with(density) { TWO_FINGER_SPEED_STEP_DISTANCE.toPx() }
 
     fun isOnSubtitle(position: Offset) = currentCanReposition && currentHasSubtitles &&
         subtitlePositionState.isOnSubtitle(
@@ -173,24 +187,66 @@ fun PlayerGestures(
                 }
                 .pointerInput(
                     videoZoomAndContentScaleState,
+                    playbackParametersState,
                     controlsVisibilityState.controlsLocked,
                     pictureInPictureState.isInPictureInPictureMode,
                 ) {
                     if (controlsVisibilityState.controlsLocked) return@pointerInput
                     if (pictureInPictureState.isInPictureInPictureMode) return@pointerInput
 
+                    var twoFingerMode = TwoFingerGestureMode.UNDECIDED
                     detectCustomTransformGestures(
                         onGesture = { _, panChange, zoomChange, _ ->
                             if (tapGestureState.isLongPressGestureInAction) {
                                 return@detectCustomTransformGestures
                             }
-                            videoZoomAndContentScaleState.onZoomPanGesture(
-                                constraints = this@BoxWithConstraints.constraints,
-                                panChange = panChange,
-                                zoomChange = zoomChange,
-                            )
+                            if (twoFingerMode == TwoFingerGestureMode.UNDECIDED) {
+                                val absY = abs(panChange.y)
+                                val absX = abs(panChange.x)
+                                val zoomDelta = abs(zoomChange - 1f) * 80f
+                                twoFingerMode = if (
+                                    playbackParametersState != null &&
+                                    absY > absX * 1.2f &&
+                                    absY > zoomDelta
+                                ) {
+                                    TwoFingerGestureMode.PLAYBACK_SPEED
+                                } else {
+                                    TwoFingerGestureMode.ZOOM_PAN
+                                }
+                            }
+                            when (twoFingerMode) {
+                                TwoFingerGestureMode.PLAYBACK_SPEED -> {
+                                    playbackParametersState?.onTwoFingerVerticalDrag(
+                                        dyPx = panChange.y,
+                                        stepThresholdPx = speedStepDistancePx,
+                                    )
+                                }
+
+                                TwoFingerGestureMode.ZOOM_PAN,
+                                TwoFingerGestureMode.UNDECIDED,
+                                -> {
+                                    videoZoomAndContentScaleState.onZoomPanGesture(
+                                        constraints = this@BoxWithConstraints.constraints,
+                                        panChange = panChange,
+                                        zoomChange = zoomChange,
+                                    )
+                                }
+                            }
                         },
-                        onGestureEnd = { videoZoomAndContentScaleState.onZoomPanGestureEnd() },
+                        onGestureEnd = {
+                            when (twoFingerMode) {
+                                TwoFingerGestureMode.PLAYBACK_SPEED -> {
+                                    playbackParametersState?.onTwoFingerVerticalDragEnd()
+                                }
+
+                                TwoFingerGestureMode.ZOOM_PAN -> {
+                                    videoZoomAndContentScaleState.onZoomPanGestureEnd()
+                                }
+
+                                TwoFingerGestureMode.UNDECIDED -> Unit
+                            }
+                            twoFingerMode = TwoFingerGestureMode.UNDECIDED
+                        },
                     )
                 },
         )

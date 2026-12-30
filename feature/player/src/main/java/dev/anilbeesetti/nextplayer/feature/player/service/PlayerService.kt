@@ -2,6 +2,7 @@ package dev.anilbeesetti.nextplayer.feature.player.service
 
 import android.app.PendingIntent
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
@@ -27,6 +28,8 @@ import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.CommandButton
 import androidx.media3.session.CommandButton.ICON_UNDEFINED
@@ -134,6 +137,7 @@ class PlayerService : MediaSessionService() {
     private var currentVolumeGain: Int = 0
 
     private lateinit var decoderManager: DecoderManager
+    private lateinit var silenceSkipController: SilenceSkipController
     private lateinit var trackSelector: DefaultTrackSelector
     private val decoderRecoveryManager = DecoderRecoveryManager()
 
@@ -655,6 +659,9 @@ class PlayerService : MediaSessionService() {
                 CustomCommands.SET_SKIP_SILENCE_ENABLED -> {
                     val enabled = args.getBoolean(CustomCommands.SKIP_SILENCE_ENABLED_KEY)
                     mediaSession?.player?.playerSpecificSkipSilenceEnabled = enabled
+                    if (::silenceSkipController.isInitialized) {
+                        silenceSkipController.setEnabled(enabled)
+                    }
                     mediaSession?.sessionExtras =
                         Bundle(mediaSession?.sessionExtras ?: Bundle.EMPTY).apply {
                             putBoolean(
@@ -666,7 +673,11 @@ class PlayerService : MediaSessionService() {
                 }
 
                 CustomCommands.GET_SKIP_SILENCE_ENABLED -> {
-                    val enabled = mediaSession?.player?.playerSpecificSkipSilenceEnabled ?: false
+                    val enabled = if (::silenceSkipController.isInitialized) {
+                        silenceSkipController.isSkipSilenceEnabled
+                    } else {
+                        mediaSession?.player?.playerSpecificSkipSilenceEnabled ?: false
+                    }
                     return@future SessionResult(
                         SessionResult.RESULT_SUCCESS,
                         Bundle().apply {
@@ -922,9 +933,22 @@ class PlayerService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         decoderManager = DecoderManager()
-        val renderersFactory = NextRenderersFactory(
+        silenceSkipController = SilenceSkipController(
             context = applicationContext,
-        ).setDecoderManager(decoderManager = decoderManager)
+            scope = serviceScope,
+            preferencesProvider = { playerPreferences },
+        )
+        val renderersFactory = object : NextRenderersFactory(applicationContext) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(SilenceAnalysisAudioProcessor()))
+                .build()
+        }.setDecoderManager(decoderManager = decoderManager)
 
         trackSelector = DefaultTrackSelector(applicationContext).apply {
             setParameters(
@@ -967,6 +991,7 @@ class PlayerService : MediaSessionService() {
             }
 
         decoderManager.attach(player = player)
+        silenceSkipController.attach(exoPlayer = player)
         player.addAnalyticsListener(decoderAnalyticsListener)
 
         try {
@@ -1058,6 +1083,9 @@ class PlayerService : MediaSessionService() {
             player.clearMediaItems()
             player.stop()
             player.removeListener(playbackStateListener)
+            if (::silenceSkipController.isInitialized) {
+                silenceSkipController.detach()
+            }
             decoderManager.detach()
             player.release()
             release()

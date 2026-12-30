@@ -33,6 +33,7 @@ import dev.anilbeesetti.nextplayer.feature.player.state.rememberControlsVisibili
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberCuesState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberErrorState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberPictureInPictureState
+import dev.anilbeesetti.nextplayer.feature.player.state.rememberPlaybackParametersState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberSeekGestureState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberSubtitlePositionState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberTapGestureState
@@ -140,6 +141,7 @@ internal fun MediaPlayerContent(
     }
     val errorState = rememberErrorState(player = player)
     val cuesState = rememberCuesState(player = player)
+    val playbackParametersState = rememberPlaybackParametersState(player = player)
     val subtitlePositionState = rememberSubtitlePositionState(
         savedOffsetY = playerPreferences.subtitleOffsetY,
         onPositionSaved = { onAction(PlayerAction.UpdateSubtitleOffset(it)) },
@@ -211,6 +213,7 @@ internal fun MediaPlayerContent(
                     subtitlePositionState = subtitlePositionState,
                     hasSubtitles = cuesState.currentCues?.cues?.isNotEmpty() == true,
                     canRepositionSubtitles = cuesState.canReposition,
+                    playbackParametersState = playbackParametersState,
                 )
             }
         }
@@ -223,6 +226,8 @@ internal fun MediaPlayerContent(
             seekGestureState = seekGestureState,
             videoZoomAndContentScaleState = videoZoomAndContentScaleState,
             dpadUpDown = api?.dpadUpDown,
+            playbackParametersState = playbackParametersState,
+            isInPictureInPictureMode = pictureInPictureState?.isInPictureInPictureMode == true,
             isPipSupported = pictureInPictureState?.isPipSupported == true,
             onPictureInPictureClick = {
                 pictureInPictureState?.let {

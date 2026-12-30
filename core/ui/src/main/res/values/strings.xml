@@ -240,6 +240,14 @@
     <string name="exit">Exit</string>
     <string name="play_next_video">Play next video</string>
     <string name="skip_silence">Skip silence</string>
+    <string name="skip_silence_settings">Skip silence settings</string>
+    <string name="lowest_speech_loudness">Lowest speech loudness</string>
+    <string name="regular_speed">Regular speed</string>
+    <string name="silence_speed">Silence speed (relative to sounded speed)</string>
+    <string name="margin_before">Margin before</string>
+    <string name="margin_after">Margin after</string>
+    <string name="direct_skip_long_silence">Direct skip long silence gaps</string>
+    <string name="direct_skip_gap_threshold">Long silence gap threshold</string>
     <string name="folder">Folder</string>
     <string name="folders">Folders</string>
     <string name="tree">Tree</string>

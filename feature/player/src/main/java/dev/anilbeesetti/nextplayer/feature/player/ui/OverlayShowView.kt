@@ -1,17 +1,24 @@
 package dev.anilbeesetti.nextplayer.feature.player.ui
 
 import android.content.res.Configuration
+import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.metadata.Chapter
+import dev.anilbeesetti.nextplayer.core.model.PlayerPreferences
 import dev.anilbeesetti.nextplayer.core.model.VideoContentScale
+import dev.anilbeesetti.nextplayer.feature.player.PlayerAction
 import dev.anilbeesetti.nextplayer.feature.player.extensions.noRippleClickable
+import dev.anilbeesetti.nextplayer.feature.player.state.PlaybackParametersState
 import dev.anilbeesetti.nextplayer.feature.player.state.SubtitleOptionsEvent
+import dev.anilbeesetti.nextplayer.feature.player.state.rememberPlaybackParametersState
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
 
+@OptIn(UnstableApi::class)
 @Composable
 fun BoxScope.OverlayShowView(
     player: Player,
@@ -22,6 +29,10 @@ fun BoxScope.OverlayShowView(
     chapters: List<Chapter>,
     currentChapterIndex: Int,
     onChapterSelected: (Chapter) -> Unit,
+    playbackParametersState: PlaybackParametersState = rememberPlaybackParametersState(
+        player = player,
+    ),
+    playerPreferences: PlayerPreferences = PlayerPreferences(),
     onDismiss: () -> Unit = {},
     onVideoDecoderModeSelected: (DecoderMode) -> Unit = {},
     onAudioDecoderModeSelected: (DecoderMode) -> Unit = {},
@@ -29,6 +40,7 @@ fun BoxScope.OverlayShowView(
     onSelectAudioClick: () -> Unit = {},
     onSubtitleOptionEvent: (SubtitleOptionsEvent) -> Unit = {},
     onVideoContentScaleChanged: (VideoContentScale) -> Unit = {},
+    onUpdateSkipSilenceConfig: (PlayerAction.UpdateSkipSilenceConfig) -> Unit = {},
 ) {
     Box(
         modifier = Modifier
@@ -68,6 +80,9 @@ fun BoxScope.OverlayShowView(
     PlaybackSpeedSelectorView(
         show = overlayView == OverlayView.PLAYBACK_SPEED,
         player = player,
+        playbackParametersState = playbackParametersState,
+        playerPreferences = playerPreferences,
+        onUpdateSkipSilenceConfig = onUpdateSkipSilenceConfig,
     )
 
     VideoContentScaleSelectorView(

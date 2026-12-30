@@ -15,11 +15,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.state.ProgressStateWithTickInterval
+import dev.anilbeesetti.nextplayer.core.common.extensions.toString
 import dev.anilbeesetti.nextplayer.core.model.ControlButtonsPosition
 import dev.anilbeesetti.nextplayer.core.model.PlayerPreferences
 import dev.anilbeesetti.nextplayer.feature.player.extensions.nameRes
 import dev.anilbeesetti.nextplayer.feature.player.state.ChaptersState
 import dev.anilbeesetti.nextplayer.feature.player.state.ControlsVisibilityState
+import dev.anilbeesetti.nextplayer.feature.player.state.PlaybackParametersState
 import dev.anilbeesetti.nextplayer.feature.player.state.SeekGestureState
 import dev.anilbeesetti.nextplayer.feature.player.state.VideoZoomAndContentScaleState
 import dev.anilbeesetti.nextplayer.feature.player.state.seekAmountFormatted
@@ -51,6 +53,7 @@ fun PlayerControls(
     onPictureInPictureClick: () -> Unit,
     modifier: Modifier = Modifier,
     middleControlsModifier: Modifier = Modifier,
+    playbackParametersState: PlaybackParametersState? = null,
 ) {
     Box(
         modifier = modifier.fillMaxSize(),
@@ -117,6 +120,10 @@ fun PlayerControls(
                 info =
                     "${seekGestureState.seekAmountFormatted}\n" +
                         "[${seekGestureState.seekToPositionFormated}]",
+            )
+
+            playbackParametersState?.showSpeedGestureIndicator == true -> InfoView(
+                info = "${playbackParametersState.speed.toString(decimalPlaces = 2)}x",
             )
 
             videoZoomAndContentScaleState.isZooming -> InfoView(
