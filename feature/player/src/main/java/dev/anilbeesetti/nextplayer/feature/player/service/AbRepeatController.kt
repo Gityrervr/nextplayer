@@ -12,18 +12,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class AbLoopState(
-    val aMs: Long? = null,
-    val bMs: Long? = null,
-) {
+data class AbLoopState(val aMs: Long? = null, val bMs: Long? = null) {
     val active: Boolean
         get() = aMs != null && bMs != null && bMs > aMs
 }
 
 @UnstableApi
-class AbRepeatController(
-    private val onStateChanged: (AbLoopState) -> Unit,
-) {
+class AbRepeatController(private val onStateChanged: (AbLoopState) -> Unit) {
     private var player: ExoPlayer? = null
     private var loopMessage: PlayerMessage? = null
 
@@ -73,11 +68,7 @@ class AbRepeatController(
         updateState(AbLoopState())
     }
 
-    fun setAb(
-        aMs: Long? = null,
-        bMs: Long? = null,
-        clear: Boolean = false,
-    ): AbLoopState {
+    fun setAb(aMs: Long? = null, bMs: Long? = null, clear: Boolean = false): AbLoopState {
         if (clear) {
             clear()
             return _state.value

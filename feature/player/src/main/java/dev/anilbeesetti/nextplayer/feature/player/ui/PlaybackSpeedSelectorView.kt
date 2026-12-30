@@ -155,8 +155,10 @@ fun BoxScope.PlaybackSpeedSelectorView(
                         val x = index * slotWidth
                         val bgColor = when (sample.state) {
                             SilenceSampleState.SPEECH -> Color(0xFF8CE99A).copy(alpha = 0.35f)
+
                             SilenceSampleState.SILENCE_SPEED -> Color(0xFF5C7CFA)
                                 .copy(alpha = 0.35f)
+
                             SilenceSampleState.MARGIN_OR_DIRECT_SKIP -> Color(0xFFFF8787)
                                 .copy(alpha = 0.45f)
                         }

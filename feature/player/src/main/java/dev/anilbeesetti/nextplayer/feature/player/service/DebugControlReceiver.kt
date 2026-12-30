@@ -84,7 +84,9 @@ class DebugControlReceiver : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         return when (val raw = extras?.get(key)) {
             is Boolean -> raw
+
             is Number -> raw.toInt() != 0
+
             is String -> raw.equals(
                 other = "true",
                 ignoreCase = true,

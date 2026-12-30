@@ -289,11 +289,7 @@ internal fun Bundle.decoderMode(key: String): DecoderMode? {
     return DecoderMode.entries.find { it.name == value }
 }
 
-fun MediaController.setAbRepeat(
-    aMs: Long? = null,
-    bMs: Long? = null,
-    clear: Boolean = false,
-) {
+fun MediaController.setAbRepeat(aMs: Long? = null, bMs: Long? = null, clear: Boolean = false) {
     val args = Bundle().apply {
         if (aMs != null) {
             putLong(

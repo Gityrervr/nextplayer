@@ -5,11 +5,7 @@ import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-data class TranscriptCue(
-    val startMs: Long,
-    val endMs: Long,
-    val text: String,
-)
+data class TranscriptCue(val startMs: Long, val endMs: Long, val text: String)
 
 private val TIMESTAMP_REGEX = Regex(
     pattern = "(?:(\\d+):)?(\\d{1,2}):(\\d{2})[.,](\\d{1,3})",

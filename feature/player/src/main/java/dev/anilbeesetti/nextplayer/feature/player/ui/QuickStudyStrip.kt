@@ -48,6 +48,7 @@ internal fun QuickStudyStrip(
 ) {
     val activePreset = when {
         !isSkipSilenceEnabled -> null
+
         isPresetActive(
             playerPreferences,
             SkipSilencePreset.MATH_PROOF,
@@ -151,11 +152,7 @@ internal fun QuickStudyStrip(
 }
 
 @Composable
-private fun StudyChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
+private fun StudyChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val bgColor = if (selected) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -191,11 +188,9 @@ private fun formatSpeedLabel(speed: Float): String = when (speed) {
     else -> "${speed}x"
 }
 
-private fun isPresetActive(
-    prefs: PlayerPreferences,
-    preset: SkipSilencePreset,
-): Boolean = abs(prefs.skipSilenceThreshold - preset.threshold) < 0.001f &&
-    abs(prefs.skipSilenceSpeed - preset.silenceSpeed) < 0.05f &&
-    prefs.skipSilenceMarginBeforeMs == preset.marginBeforeMs &&
-    prefs.skipSilenceMarginAfterMs == preset.marginAfterMs &&
-    prefs.skipSilenceDirectSkipEnabled == preset.directSkipEnabled
+private fun isPresetActive(prefs: PlayerPreferences, preset: SkipSilencePreset): Boolean =
+    abs(prefs.skipSilenceThreshold - preset.threshold) < 0.001f &&
+        abs(prefs.skipSilenceSpeed - preset.silenceSpeed) < 0.05f &&
+        prefs.skipSilenceMarginBeforeMs == preset.marginBeforeMs &&
+        prefs.skipSilenceMarginAfterMs == preset.marginAfterMs &&
+        prefs.skipSilenceDirectSkipEnabled == preset.directSkipEnabled
