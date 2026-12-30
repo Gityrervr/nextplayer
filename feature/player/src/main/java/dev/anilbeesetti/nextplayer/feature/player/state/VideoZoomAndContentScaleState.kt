@@ -20,7 +20,6 @@ import dev.anilbeesetti.nextplayer.core.model.VideoContentScale
 import dev.anilbeesetti.nextplayer.feature.player.extensions.copy
 import dev.anilbeesetti.nextplayer.feature.player.extensions.next
 import dev.anilbeesetti.nextplayer.feature.player.extensions.videoZoom
-import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -115,28 +114,30 @@ class VideoZoomAndContentScaleState(
         if (!enableZoomGesture) return
 
         isZooming = true
-        zoom = (zoom * zoomChange).coerceIn(
+        val oldZoom = zoom
+        val newZoom = (zoom * zoomChange).coerceIn(
             minimumValue = MIN_ZOOM,
             maximumValue = MAX_ZOOM,
         )
+        zoom = newZoom
 
-        val extraWidth = (zoom - 1) * constraints.maxWidth
-        val extraHeight = (zoom - 1) * constraints.maxHeight
+        val maxX = ((newZoom - 1f) * constraints.maxWidth / 2f).coerceAtLeast(0f)
+        val maxY = ((newZoom - 1f) * constraints.maxHeight / 2f).coerceAtLeast(0f)
 
-        val maxX = abs(x = extraWidth / 2)
-        val maxY = abs(x = extraHeight / 2)
-
-        if (enablePanGesture) {
-            offset = Offset(
-                x = (offset.x + zoom * panChange.x).coerceIn(
+        offset = if (enablePanGesture && newZoom > 1f) {
+            val zoomRatio = if (oldZoom > 0f) newZoom / oldZoom else 1f
+            Offset(
+                x = (offset.x * zoomRatio + panChange.x).coerceIn(
                     minimumValue = -maxX,
                     maximumValue = maxX,
                 ),
-                y = (offset.y + zoom * panChange.y).coerceIn(
+                y = (offset.y * zoomRatio + panChange.y).coerceIn(
                     minimumValue = -maxY,
                     maximumValue = maxY,
                 ),
             )
+        } else {
+            Offset.Zero
         }
     }
 
@@ -147,9 +148,11 @@ class VideoZoomAndContentScaleState(
 
     suspend fun observe() {
         zoom = player.currentMediaItem?.mediaMetadata?.videoZoom ?: 1f
+        if (zoom <= 1f) offset = Offset.Zero
         player.listen { events ->
             if (events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)) {
                 zoom = player.currentMediaItem?.mediaMetadata?.videoZoom ?: 1f
+                if (zoom <= 1f) offset = Offset.Zero
             }
         }
     }

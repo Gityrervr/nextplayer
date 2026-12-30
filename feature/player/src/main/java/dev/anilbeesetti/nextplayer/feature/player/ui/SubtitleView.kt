@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat.getSystemService
-import androidx.core.view.doOnPreDraw
 import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
@@ -63,8 +62,20 @@ fun SubtitleView(
     }
     val displayedCues = frozenCues.takeIf { highlighted }
         ?: cuesState.currentCues?.cues
+    val currentHasCues by rememberUpdatedState(!displayedCues.isNullOrEmpty())
+    var androidSubtitleView by remember { mutableStateOf<SubtitleView?>(null) }
     DisposableEffect(positionState) {
-        onDispose { positionState.textBounds = null }
+        positionState.measureBoundsProvider = {
+            if (currentCanReposition && currentHasCues) {
+                androidSubtitleView?.let(::measureDrawnBounds)
+            } else {
+                null
+            }
+        }
+        onDispose {
+            positionState.measureBoundsProvider = null
+            positionState.textBounds = null
+        }
     }
 
     val buttonBackground = if (configuration.useMaterialYouControls) {
@@ -112,6 +123,7 @@ fun SubtitleView(
             },
         factory = { context ->
             SubtitleView(context).apply {
+                androidSubtitleView = this
                 setStyle(
                     createCaptionStyle(
                         context,
@@ -126,13 +138,13 @@ fun SubtitleView(
                     )
                 }
                 setApplyEmbeddedStyles(configuration.applyEmbeddedStyles)
-                addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                    positionState.textBounds =
-                        if (currentCanReposition) measureDrawnBounds(view) else null
+                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    positionState.invalidateTextBounds()
                 }
             }
         },
         update = { subtitleView ->
+            androidSubtitleView = subtitleView
             subtitleView.setStyle(
                 createCaptionStyle(
                     context = subtitleView.context,
@@ -150,17 +162,18 @@ fun SubtitleView(
                     configuration.textSize.toFloat(),
                 )
             }
-            subtitleView.doOnPreDraw {
-                positionState.textBounds =
-                    if (currentCanReposition) measureDrawnBounds(it) else null
+            if (displayedCues.isNullOrEmpty() || !currentCanReposition) {
+                positionState.textBounds = null
+            } else {
+                positionState.invalidateTextBounds()
             }
         },
     )
 }
 
 // The subtitle view draws nothing but text, so whatever it paints is where the text is. Media3 does
-// not expose the text bounds, so paint into a reduced bitmap and find the painted pixels.
-private const val BOUNDS_SCALE = 3
+// not expose the text bounds, so paint into a reduced bitmap lazily on pointer-down.
+private const val BOUNDS_SCALE = 4
 private const val BOUNDS_MIN_ALPHA = 16
 
 private fun measureDrawnBounds(view: View): Rect? {
@@ -173,23 +186,26 @@ private fun measureDrawnBounds(view: View): Rect? {
         height,
         Bitmap.Config.ARGB_8888,
     )
-    val canvas = Canvas(bitmap)
-    canvas.scale(
-        1f / BOUNDS_SCALE,
-        1f / BOUNDS_SCALE,
-    )
-    view.draw(canvas)
     val pixels = IntArray(width * height)
-    bitmap.getPixels(
-        pixels,
-        0,
-        width,
-        0,
-        0,
-        width,
-        height,
-    )
-    bitmap.recycle()
+    try {
+        val canvas = Canvas(bitmap)
+        canvas.scale(
+            1f / BOUNDS_SCALE,
+            1f / BOUNDS_SCALE,
+        )
+        view.draw(canvas)
+        bitmap.getPixels(
+            pixels,
+            0,
+            width,
+            0,
+            0,
+            width,
+            height,
+        )
+    } finally {
+        bitmap.recycle()
+    }
 
     var left = width
     var top = height

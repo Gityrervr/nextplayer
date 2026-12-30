@@ -10,7 +10,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.IntSize
+import kotlin.math.abs
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -30,6 +32,10 @@ fun rememberVolumeAndBrightnessGestureState(
     val volumeAndBrightnessGestureState = remember(
         volumeState,
         brightnessState,
+        enableVolumeGesture,
+        enableBrightnessGesture,
+        volumeGestureSensitivity,
+        brightnessGestureSensitivity,
     ) {
         VolumeAndBrightnessGestureState(
             volumeState = volumeState,
@@ -63,6 +69,8 @@ class VolumeAndBrightnessGestureState(
     var brightnessChangePercentage: Int by mutableIntStateOf(value = 0)
         private set
 
+    private var pendingGesture: VerticalGesture? = null
+    private var viewportHeight = 1f
     private var startingY = 0f
     private var startVolumePercentage = 0
     private var startBrightnessPercentage = 0
@@ -71,10 +79,12 @@ class VolumeAndBrightnessGestureState(
     fun onDragStart(offset: Offset, size: IntSize) {
         val viewCenterX = size.width / 2
         job?.cancel()
-        activeGesture = when {
+        viewportHeight = size.height.toFloat().coerceAtLeast(1f)
+        pendingGesture = when {
             offset.x < viewCenterX -> VerticalGesture.BRIGHTNESS.takeIf { enableBrightnessGesture }
             else -> VerticalGesture.VOLUME.takeIf { enableVolumeGesture }
         }
+        activeGesture = null
         startingY = offset.y
         volumeState.syncWithSystem()
         startVolumePercentage = volumeState.volumePercentage
@@ -82,13 +92,27 @@ class VolumeAndBrightnessGestureState(
     }
 
     fun onDrag(change: PointerInputChange, dragAmount: Float) {
-        val activeGesture = activeGesture ?: return
         if (change.isConsumed) return
+        val gesture = activeGesture ?: pendingGesture ?: return
 
-        when (activeGesture) {
+        if (activeGesture == null) {
+            val isStylus = change.type == PointerType.Stylus || change.type == PointerType.Eraser
+            if (isStylus) {
+                val stylusSlopPx = (viewportHeight * STYLUS_SLOP_FRACTION)
+                    .coerceAtLeast(MIN_STYLUS_SLOP_PX)
+                if (abs(startingY - change.position.y) < stylusSlopPx) return
+                startingY = change.position.y
+            }
+            activeGesture = gesture
+        }
+
+        val normalizedDeltaY = (startingY - change.position.y) / viewportHeight
+
+        when (gesture) {
             VerticalGesture.VOLUME -> {
                 val maxVolumePercentage = volumeState.maxVolumePercentage
-                val volumeChange = (startingY - change.position.y) * (volumeGestureSensitivity / 10)
+                val volumeChange =
+                    normalizedDeltaY * FULL_SWIPE_PERCENTAGE * (volumeGestureSensitivity * 2f)
                 val newVolume = startVolumePercentage + volumeChange.toInt()
                 volumeChangePercentage = (newVolume - startVolumePercentage).coerceIn(
                     minimumValue = 0 - startVolumePercentage,
@@ -100,7 +124,7 @@ class VolumeAndBrightnessGestureState(
 
             VerticalGesture.BRIGHTNESS -> {
                 val brightnessChange =
-                    (startingY - change.position.y) * (brightnessGestureSensitivity / 10)
+                    normalizedDeltaY * FULL_SWIPE_PERCENTAGE * (brightnessGestureSensitivity * 2f)
                 val newBrightness = startBrightnessPercentage + brightnessChange.toInt()
                 brightnessChangePercentage = (newBrightness - startBrightnessPercentage).coerceIn(
                     minimumValue = 0 - startBrightnessPercentage,
@@ -113,6 +137,8 @@ class VolumeAndBrightnessGestureState(
     }
 
     fun onDragEnd() {
+        pendingGesture = null
+        viewportHeight = 1f
         startingY = 0f
         startVolumePercentage = 0
         startBrightnessPercentage = 0
@@ -128,6 +154,9 @@ class VolumeAndBrightnessGestureState(
 
     companion object {
         private const val MAX_BRIGHTNESS_PERCENTAGE = 100
+        private const val FULL_SWIPE_PERCENTAGE = 100f
+        private const val STYLUS_SLOP_FRACTION = 0.03f
+        private const val MIN_STYLUS_SLOP_PX = 48f
     }
 }
 

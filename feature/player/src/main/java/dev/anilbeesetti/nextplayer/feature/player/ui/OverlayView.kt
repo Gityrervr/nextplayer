@@ -17,10 +17,10 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -93,7 +93,11 @@ fun BoxScope.OverlayView(
                             .fillMaxHeight(fraction = 0.45f)
                     } else {
                         Modifier
-                            .fillMaxWidth(fraction = 0.45f)
+                            .widthIn(
+                                max = (configuration.screenWidthDp * 0.45f).dp
+                                    .coerceAtMost(380.dp),
+                            )
+                            .fillMaxWidth()
                             .fillMaxHeight()
                     },
                 ),

@@ -31,6 +31,7 @@ internal fun rememberPlayerKeyInputState(
     controls: ControlsVisibilityState,
     seekIncrementMs: Long,
     dpadUpDown: Int? = null,
+    isTv: Boolean = true,
 ): PlayerKeyInputState {
     val coroutineScope = rememberCoroutineScope()
     val audioManager = LocalContext.current.getSystemService(AudioManager::class.java)
@@ -39,13 +40,15 @@ internal fun rememberPlayerKeyInputState(
         controls,
         seekIncrementMs,
         dpadUpDown,
+        isTv,
     ) {
         PlayerKeyInputState(
-            player,
-            controls,
-            seekIncrementMs,
-            coroutineScope,
-            dpadUpDown,
+            player = player,
+            controls = controls,
+            seekIncrementMs = seekIncrementMs,
+            coroutineScope = coroutineScope,
+            dpadUpDown = dpadUpDown,
+            isTv = isTv,
         ) { up ->
             audioManager.adjustStreamVolume(
                 AudioManager.STREAM_MUSIC,
@@ -65,6 +68,7 @@ internal class PlayerKeyInputState(
     private val seekIncrementMs: Long,
     private val coroutineScope: CoroutineScope,
     private val dpadUpDown: Int? = null,
+    private val isTv: Boolean = true,
     private val adjustVolume: (Boolean) -> Unit = {},
 ) {
     var isSeeking: Boolean by mutableStateOf(value = false)
@@ -81,7 +85,7 @@ internal class PlayerKeyInputState(
     @OptIn(UnstableApi::class)
     fun onKeyEvent(keyEvent: KeyEvent): Boolean {
         if (keyEvent.key == Key.Back && !controls.controlsLocked) {
-            if (!controls.controlsVisible) return false // controls already hidden: let BACK exit
+            if (!isTv || !controls.controlsVisible) return false
             if (keyEvent.type == KeyEventType.KeyUp) controls.hideControls()
             return true
         }
@@ -170,7 +174,7 @@ internal class PlayerKeyInputState(
             }
 
             Key.DirectionLeft -> {
-                if (!controls.controlsVisible) {
+                if (!isTv || !controls.controlsVisible) {
                     seekBy(deltaMs = -seekIncrementMs)
                     showSeekFeedback(deltaMs = -seekIncrementMs)
                     true
@@ -181,7 +185,7 @@ internal class PlayerKeyInputState(
             }
 
             Key.DirectionRight -> {
-                if (!controls.controlsVisible) {
+                if (!isTv || !controls.controlsVisible) {
                     seekBy(deltaMs = seekIncrementMs)
                     showSeekFeedback(deltaMs = seekIncrementMs)
                     true
@@ -192,7 +196,7 @@ internal class PlayerKeyInputState(
             }
 
             Key.DirectionUp, Key.DirectionDown -> {
-                if (!controls.controlsVisible) {
+                if (!isTv || !controls.controlsVisible) {
                     when (dpadUpDown) {
                         1 -> if (keyEvent.key ==
                             Key.DirectionUp
@@ -204,7 +208,11 @@ internal class PlayerKeyInputState(
 
                         0 -> adjustVolume(keyEvent.key == Key.DirectionUp)
 
-                        else -> controls.showControls()
+                        else -> if (!isTv) {
+                            adjustVolume(keyEvent.key == Key.DirectionUp)
+                        } else {
+                            controls.showControls()
+                        }
                     }
                     true
                 } else {

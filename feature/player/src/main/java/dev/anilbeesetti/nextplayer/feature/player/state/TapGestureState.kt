@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import dev.anilbeesetti.nextplayer.core.model.DoubleTapGesture
@@ -31,7 +32,13 @@ fun rememberTapGestureState(
     longPressSpeed: Float,
 ): TapGestureState {
     val coroutineScope = rememberCoroutineScope()
-    val tapGestureState = remember {
+    val tapGestureState = remember(
+        player,
+        doubleTapGesture,
+        seekIncrementMillis,
+        useLongPressGesture,
+        longPressSpeed,
+    ) {
         TapGestureState(
             player = player,
             doubleTapGesture = doubleTapGesture,
@@ -62,6 +69,7 @@ class TapGestureState(
 
     fun handleDoubleTap(offset: Offset, size: IntSize) {
         if (!player.isCurrentMediaItemSeekable) return
+        if (size.width <= 0) return
 
         val action = when (doubleTapGesture) {
             DoubleTapGesture.FAST_FORWARD_AND_REWIND -> {
@@ -86,23 +94,40 @@ class TapGestureState(
             DoubleTapGesture.NONE -> return
         }
 
+        val currentPosition = player.currentPosition.coerceAtLeast(0L)
+        val duration = player.duration
+        val maxPosition = if (duration > 0L && duration != C.TIME_UNSET) {
+            duration
+        } else {
+            Long.MAX_VALUE
+        }
+
         when (action) {
             DoubleTapAction.SEEK_BACKWARD -> {
-                player.seekTo(player.currentPosition - seekIncrementMillis)
-                if (seekMillis > 0L) {
-                    seekMillis = 0L
+                val targetPosition = (currentPosition - seekIncrementMillis).coerceAtLeast(0L)
+                val actualDelta = currentPosition - targetPosition
+                player.seekTo(targetPosition)
+                if (actualDelta > 0L) {
+                    if (seekMillis > 0L) {
+                        seekMillis = 0L
+                    }
+                    seekMillis -= actualDelta
+                    interactionSource.tryEmit(PressInteraction.Press(pressPosition = offset))
                 }
-                seekMillis -= seekIncrementMillis
-                interactionSource.tryEmit(PressInteraction.Press(pressPosition = offset))
             }
 
             DoubleTapAction.SEEK_FORWARD -> {
-                player.seekTo(player.currentPosition + seekIncrementMillis)
-                if (seekMillis < 0L) {
-                    seekMillis = 0L
+                val targetPosition = (currentPosition + seekIncrementMillis)
+                    .coerceAtMost(maxPosition)
+                val actualDelta = targetPosition - currentPosition
+                player.seekTo(targetPosition)
+                if (actualDelta > 0L) {
+                    if (seekMillis < 0L) {
+                        seekMillis = 0L
+                    }
+                    seekMillis += actualDelta
+                    interactionSource.tryEmit(PressInteraction.Press(pressPosition = offset))
                 }
-                seekMillis += seekIncrementMillis
-                interactionSource.tryEmit(PressInteraction.Press(pressPosition = offset))
             }
 
             DoubleTapAction.PLAY_PAUSE -> {

@@ -50,11 +50,34 @@ class SubtitlePositionState(initialOffsetY: Float, private val onPositionSaved: 
      */
     var textBounds by mutableStateOf<Rect?>(null)
 
+    internal var measureBoundsProvider: (() -> Rect?)? = null
+    private var boundsDirty = false
+
+    fun invalidateTextBounds() {
+        boundsDirty = true
+    }
+
+    private fun ensureTextBoundsMeasured() {
+        if (boundsDirty || textBounds == null) {
+            measureBoundsProvider?.let { provider ->
+                textBounds = provider()
+                boundsDirty = false
+            }
+        }
+    }
+
     val translationYPx: Float
         get() {
             val height = containerSize.height.toFloat()
-            val bounds = textBounds ?: return 0f
             if (height <= 0f) return 0f
+            val bounds = textBounds ?: return if (offsetY != 0f && measureBoundsProvider != null) {
+                (offsetY * height).coerceIn(
+                    minimumValue = -height * 0.85f,
+                    maximumValue = height * 0.15f,
+                )
+            } else {
+                0f
+            }
             return (offsetY * height).coerceIn(
                 -bounds.top,
                 (height - bounds.bottom).coerceAtLeast(-bounds.top),
@@ -65,6 +88,7 @@ class SubtitlePositionState(initialOffsetY: Float, private val onPositionSaved: 
 
     /** Whether [position] is on the subtitle text as drawn now, give or take [paddingPx]. */
     fun isOnSubtitle(position: Offset, paddingPx: Float): Boolean {
+        ensureTextBoundsMeasured()
         val bounds = textBounds ?: return false
         return bounds
             .translate(

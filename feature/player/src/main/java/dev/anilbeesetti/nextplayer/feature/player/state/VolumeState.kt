@@ -13,6 +13,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.DisposableEffectResult
 import androidx.compose.runtime.DisposableEffectScope
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -21,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.core.content.ContextCompat.getSystemService
 import androidx.media3.common.Player
 import androidx.media3.common.listen
@@ -29,6 +31,7 @@ import androidx.media3.session.MediaController
 import dev.anilbeesetti.nextplayer.feature.player.service.getIsLoudnessGainSupported
 import dev.anilbeesetti.nextplayer.feature.player.service.getLoudnessGain
 import dev.anilbeesetti.nextplayer.feature.player.service.setLoudnessGain
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -45,6 +48,7 @@ fun rememberVolumeState(player: Player?, showVolumePanelIfHeadsetIsOn: Boolean):
             scope = scope,
         )
     }
+    SideEffect { volumeState.showVolumePanelIfHeadsetIsOn = showVolumePanelIfHeadsetIsOn }
     LaunchedEffect(key1 = player) { volumeState.initialize() }
     DisposableEffect(key1 = context) { volumeState.handleLifecycle(disposableEffectScope = this) }
     return volumeState
@@ -54,7 +58,7 @@ fun rememberVolumeState(player: Player?, showVolumePanelIfHeadsetIsOn: Boolean):
 class VolumeState(
     private val player: Player?,
     private val context: Context,
-    private val showVolumePanelIfHeadsetIsOn: Boolean,
+    internal var showVolumePanelIfHeadsetIsOn: Boolean,
     private val scope: CoroutineScope,
 ) {
     private val audioManager = getSystemService(
@@ -62,7 +66,9 @@ class VolumeState(
         AudioManager::class.java,
     )!!
 
-    private val systemMaxVolume: Int = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    private val systemMaxVolume: Int = audioManager
+        .getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        .coerceAtLeast(1)
 
     private var isLoudnessGainSupported: Boolean by mutableStateOf(value = false)
 
@@ -83,9 +89,14 @@ class VolumeState(
         private set
 
     fun syncWithSystem() {
-        if (currentVolume > systemMaxVolume) return
         val systemVolume = audioManager.currentStreamVolume
-        if (systemVolume != currentVolume) {
+        if (currentVolume > systemMaxVolume) {
+            if (systemVolume < systemMaxVolume) {
+                currentVolume = systemVolume
+                volumePercentage = calculateVolumePercentage()
+                applyVolumeBoost(volume = 0)
+            }
+        } else if (systemVolume != currentVolume) {
             currentVolume = systemVolume
             volumePercentage = calculateVolumePercentage()
         }
@@ -97,7 +108,9 @@ class VolumeState(
             minimumValue = 0,
             maximumValue = maxPercentage,
         )
-        val targetVolume = (clampedPercentage * systemMaxVolume) / MAX_VOLUME_PERCENTAGE_NORMAL
+        val targetVolume =
+            (clampedPercentage.toFloat() * systemMaxVolume / MAX_VOLUME_PERCENTAGE_NORMAL)
+                .roundToInt()
 
         setVolume(volume = targetVolume)
     }
@@ -121,17 +134,16 @@ class VolumeState(
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
                     if (intent.action == VOLUME_CHANGED_ACTION) {
-                        if (currentVolume <= systemMaxVolume) {
-                            currentVolume = audioManager.currentStreamVolume
-                            volumePercentage = calculateVolumePercentage()
-                        }
+                        syncWithSystem()
                     }
                 }
             }
 
-            context.registerReceiver(
+            ContextCompat.registerReceiver(
+                context,
                 receiver,
                 IntentFilter(VOLUME_CHANGED_ACTION),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
             )
 
             onDispose { context.unregisterReceiver(receiver) }
@@ -149,15 +161,31 @@ class VolumeState(
                 volumePercentage = calculateVolumePercentage()
                 player.setLoudnessGain(gain = 0)
             } else {
-                val boostVolume = (loudnessGain * systemMaxVolume) / MAX_BOOST_GAIN_MB
-                currentVolume = systemMaxVolume + boostVolume
+                val boostVolume =
+                    (loudnessGain.toFloat() * systemMaxVolume / MAX_BOOST_GAIN_MB).roundToInt()
+                currentVolume = (systemMaxVolume + boostVolume).coerceAtMost(maxVolume)
                 volumePercentage = calculateVolumePercentage()
             }
+        } else if (currentVolume > systemMaxVolume) {
+            currentVolume = systemVolume
+            volumePercentage = calculateVolumePercentage()
         }
 
         player.listen { events ->
             if (events.contains(Player.EVENT_AUDIO_SESSION_ID)) {
-                scope.launch { isLoudnessGainSupported = player.getIsLoudnessGainSupported() }
+                scope.launch {
+                    isLoudnessGainSupported = player.getIsLoudnessGainSupported()
+                    val currentSystemVolume = audioManager.currentStreamVolume
+                    if (!isLoudnessGainSupported || currentSystemVolume < systemMaxVolume) {
+                        if (currentVolume > systemMaxVolume) {
+                            currentVolume = currentSystemVolume
+                            volumePercentage = calculateVolumePercentage()
+                            applyVolumeBoost(volume = 0)
+                        }
+                    } else if (currentVolume > systemMaxVolume) {
+                        applyVolumeBoost(volume = currentVolume - systemMaxVolume)
+                    }
+                }
             }
         }
     }
@@ -200,7 +228,7 @@ class VolumeState(
 
     private fun applyVolumeBoost(volume: Int) {
         val player = player as? MediaController ?: return
-        val gainMillibels = (volume.toFloat() / systemMaxVolume * MAX_BOOST_GAIN_MB).toInt()
+        val gainMillibels = (volume.toFloat() / systemMaxVolume * MAX_BOOST_GAIN_MB).roundToInt()
 
         try {
             player.setLoudnessGain(gain = gainMillibels)
@@ -210,7 +238,7 @@ class VolumeState(
     }
 
     private fun calculateVolumePercentage(): Int =
-        (currentVolume.toFloat() / systemMaxVolume * MAX_VOLUME_PERCENTAGE_NORMAL).toInt()
+        (currentVolume.toFloat() / systemMaxVolume * MAX_VOLUME_PERCENTAGE_NORMAL).roundToInt()
 
     private val AudioManager.currentStreamVolume: Int
         get() = getStreamVolume(AudioManager.STREAM_MUSIC)
