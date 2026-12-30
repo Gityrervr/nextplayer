@@ -38,12 +38,7 @@ fun Activity.toggleSystemBars(showBars: Boolean, @Type.InsetsType types: Int = T
 }
 
 val Activity.currentDisplayId: Int
-    get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        display?.displayId ?: Display.DEFAULT_DISPLAY
-    } else {
-        @Suppress("DEPRECATION")
-        windowManager.defaultDisplay?.displayId ?: Display.DEFAULT_DISPLAY
-    }
+    get() = safeDisplay()?.displayId ?: Display.DEFAULT_DISPLAY
 
 val Activity.isOnVirtualDisplay: Boolean
     get() = currentDisplayId != Display.DEFAULT_DISPLAY
@@ -72,9 +67,18 @@ val Activity.brightnessPercentage: Int
             maximumValue = 100,
         )
 
+private fun Activity.safeDisplay(): Display? = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        display
+    } else {
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay
+    }
+}.getOrNull()
+
 private fun Activity.readDisplayBrightnessInfo(): Float? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-    val activeDisplay = display ?: return null
+    val activeDisplay = safeDisplay() ?: return null
     return runCatching {
         val info = Display::class.java.getMethod("getBrightnessInfo").invoke(activeDisplay)
             ?: return@runCatching null
