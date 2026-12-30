@@ -1738,7 +1738,7 @@ class PlayerService : MediaSessionService() {
         }.filter { !it.isHidden && it.startTimeMs >= 0L }
             .sortedBy { it.startTimeMs + periodOffsetMs }
         return chapters.lastOrNull { it.startTimeMs + periodOffsetMs <= positionMs }
-            ?.title
+            ?.title?.value
             ?.takeIf { it.isNotBlank() }
     }
 

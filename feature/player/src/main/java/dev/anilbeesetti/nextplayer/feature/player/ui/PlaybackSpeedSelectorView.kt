@@ -315,7 +315,7 @@ fun BoxScope.PlaybackSpeedSelectorView(
                 onValueChange = { value ->
                     onUpdateSkipSilenceConfig(
                         PlayerAction.UpdateSkipSilenceConfig(
-                            speed = (value * 4f).roundToInt() / 4f,
+                            silenceSpeed = (value * 4f).roundToInt() / 4f,
                         ),
                     )
                 },
