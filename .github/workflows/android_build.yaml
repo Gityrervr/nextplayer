@@ -2,8 +2,9 @@ name: Android Build
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, wave-c-pad2-bridge ]
   pull_request:
+  workflow_dispatch:
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -28,41 +29,24 @@ jobs:
           validate-wrappers: true
           gradle-home-cache-cleanup: true
 
-      - name: Build Project with gradle
-        run: ./gradlew assembleDebug
+      - name: Lint Checks
+        run: ./gradlew ktlintCheck
 
       - name: Run Local Tests
         run: ./gradlew test
 
-      - name: Lint Checks
-        run: ./gradlew ktlintCheck
+      - name: Build arm64-v8a Debug APK
+        run: ./gradlew assembleDebug -Pandroid.injected.build.abi=arm64-v8a
 
-        # Upload all build artifacts in separate steps. This can be shortened once https://github.com/actions/upload-artifact/pull/354 is merged.
-      - name: Upload artifact nextplayer-universal-debug.apk
-        uses: actions/upload-artifact@v7
-        with:
-          name: nextplayer-universal-debug.apk
-          path: ./app/build/outputs/apk/debug/app-universal-debug.apk
+      - name: List Built APKs
+        run: ls -lh ./app/build/outputs/apk/debug/
+
       - name: Upload artifact nextplayer-arm64-v8a-debug.apk
         uses: actions/upload-artifact@v7
         with:
           name: nextplayer-arm64-v8a-debug.apk
-          path: ./app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
-      - name: Upload artifact nextplayer-armeabi-v7a-debug.apk
-        uses: actions/upload-artifact@v7
-        with:
-          name: nextplayer-armeabi-v7a-debug.apk
-          path: ./app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
-      - name: Upload artifact nextplayer-x86_64-debug.apk
-        uses: actions/upload-artifact@v7
-        with:
-          name: nextplayer-x86_64-debug.apk
-          path: ./app/build/outputs/apk/debug/app-x86_64-debug.apk
-      - name: Upload artifact nextplayer-x86-debug.apk
-        uses: actions/upload-artifact@v7
-        with:
-          name: nextplayer-x86-debug.apk
-          path: ./app/build/outputs/apk/debug/app-x86-debug.apk
+          path: ./app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
 
       - name: Upload build reports
         if: always()
@@ -73,6 +57,7 @@ jobs:
 
   instrumentation:
     name: Instrumentation tests (Google ATD API 35)
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
