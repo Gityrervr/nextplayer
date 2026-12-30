@@ -191,15 +191,13 @@ class PlayerActivity : ComponentActivity() {
     private val bookmarkImportFileLauncher =
         registerForSuspendActivityResult(contract = ActivityResultContracts.OpenDocument())
 
-    private val bookmarkExportJsonLauncher =
-        registerForSuspendActivityResult(
-            contract = ActivityResultContracts.CreateDocument("application/json"),
-        )
+    private val bookmarkExportJsonLauncher = registerForSuspendActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    )
 
-    private val bookmarkExportMarkdownLauncher =
-        registerForSuspendActivityResult(
-            contract = ActivityResultContracts.CreateDocument("text/markdown"),
-        )
+    private val bookmarkExportMarkdownLauncher = registerForSuspendActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown"),
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val request = PlayerApi(intent)
@@ -473,11 +471,7 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun exportBookmarksFile(
-        isJson: Boolean,
-        suggestedFileName: String,
-        content: String,
-    ) {
+    private fun exportBookmarksFile(isJson: Boolean, suggestedFileName: String, content: String) {
         lifecycleScope.launch {
             val uri = runCatching {
                 if (isJson) {

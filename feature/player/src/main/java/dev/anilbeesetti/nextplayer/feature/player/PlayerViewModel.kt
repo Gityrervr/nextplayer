@@ -455,20 +455,14 @@ sealed interface PlayerAction {
     data object ToggleTranscriptDrawer : PlayerAction
     data object DismissTranscriptDrawer : PlayerAction
     data class SelectTranscriptTab(val tab: Int) : PlayerAction
-    data class SetShowBookmarkImportDialog(
-        val show: Boolean,
-        val resetDraft: Boolean = false,
-    ) : PlayerAction
+    data class SetShowBookmarkImportDialog(val show: Boolean, val resetDraft: Boolean = false) :
+        PlayerAction
 
     data class SetBookmarkImportDraft(val draft: String) : PlayerAction
     data object PickBookmarkImportFile : PlayerAction
-    data class ExportBookmarksJsonFile(
-        val suggestedFileName: String,
-        val content: String,
-    ) : PlayerAction
+    data class ExportBookmarksJsonFile(val suggestedFileName: String, val content: String) :
+        PlayerAction
 
-    data class ExportBookmarksMarkdownFile(
-        val suggestedFileName: String,
-        val content: String,
-    ) : PlayerAction
+    data class ExportBookmarksMarkdownFile(val suggestedFileName: String, val content: String) :
+        PlayerAction
 }

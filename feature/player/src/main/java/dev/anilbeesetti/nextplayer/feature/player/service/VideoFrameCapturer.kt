@@ -344,11 +344,7 @@ private fun findFirstMatchingView(root: View, predicate: (View) -> Boolean): Vie
     return null
 }
 
-private data class SavedFrameInfo(
-    val uri: String,
-    val fileName: String,
-    val relativePath: String,
-)
+private data class SavedFrameInfo(val uri: String, val fileName: String, val relativePath: String)
 
 private fun saveBitmapToPictures(
     context: Context,
