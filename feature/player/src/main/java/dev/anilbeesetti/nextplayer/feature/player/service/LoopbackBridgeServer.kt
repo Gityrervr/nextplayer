@@ -129,19 +129,23 @@ class LoopbackBridgeServer(
                 )
             }
         }.onFailure { error ->
-            Log.w(
-                TAG,
-                "Failed to bind loopback bridge on $LOOPBACK_HOST:$port",
-                error,
-            )
+            runCatching {
+                Log.w(
+                    TAG,
+                    "Failed to bind loopback bridge on $LOOPBACK_HOST:$port",
+                    error,
+                )
+            }
             running.set(false)
         }.getOrNull() ?: return false
 
         serverSocket = socket
-        Log.i(
-            TAG,
-            "Loopback NDJSON bridge listening on $LOOPBACK_HOST:${socket.localPort}",
-        )
+        runCatching {
+            Log.i(
+                TAG,
+                "Loopback NDJSON bridge listening on $LOOPBACK_HOST:${socket.localPort}",
+            )
+        }
 
         thread(
             isDaemon = true,
