@@ -1,9 +1,11 @@
 package dev.anilbeesetti.nextplayer.feature.player.service
 
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -119,7 +121,7 @@ internal fun buildFrameFileName(videoTitle: String?, positionMs: Long): String {
     return "${baseName}_$ts.png"
 }
 
-private fun sanitizeTitleForFileName(rawTitle: String?): String {
+internal fun sanitizeTitleForFileName(rawTitle: String?): String {
     val trimmed = rawTitle?.trim().orEmpty()
     if (trimmed.isEmpty()) return "NextPlayer"
     val dotIndex = trimmed.lastIndexOf('.')
@@ -255,9 +257,9 @@ suspend fun captureCleanVideoFrame(
         }
         FrameCaptureResult(
             ok = true,
-            uri = saved.first,
-            fileName = fileName,
-            relativePath = saved.second,
+            uri = saved.uri,
+            fileName = saved.fileName,
+            relativePath = saved.relativePath,
             positionMs = positionMs,
             width = width,
             height = height,
@@ -342,13 +344,18 @@ private fun findFirstMatchingView(root: View, predicate: (View) -> Boolean): Vie
     return null
 }
 
+private data class SavedFrameInfo(
+    val uri: String,
+    val fileName: String,
+    val relativePath: String,
+)
+
 private fun saveBitmapToPictures(
     context: Context,
     bitmap: Bitmap,
     fileName: String,
-): Pair<String, String> {
+): SavedFrameInfo {
     val relativeDir = "${Environment.DIRECTORY_PICTURES}/$FRAME_SUBDIRECTORY"
-    val relativePath = "$relativeDir/$fileName"
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
@@ -395,7 +402,17 @@ private fun saveBitmapToPictures(
                 null,
                 null,
             )
-            return uri.toString() to relativePath
+            val (actualName, actualDir) = querySavedMediaStoreLocation(
+                resolver = resolver,
+                uri = uri,
+                fallbackName = fileName,
+                fallbackDir = relativeDir,
+            )
+            return SavedFrameInfo(
+                uri = uri.toString(),
+                fileName = actualName,
+                relativePath = "${actualDir.trimEnd('/')}/$actualName",
+            )
         } catch (error: Exception) {
             runCatching {
                 resolver.delete(
@@ -415,9 +432,9 @@ private fun saveBitmapToPictures(
             picturesDir,
             FRAME_SUBDIRECTORY,
         ).apply { mkdirs() }
-        val outFile = File(
-            targetDir,
-            fileName,
+        val outFile = resolveUniqueFile(
+            directory = targetDir,
+            requestedName = fileName,
         )
         FileOutputStream(outFile).use { stream ->
             val compressed = bitmap.compress(
@@ -433,6 +450,81 @@ private fun saveBitmapToPictures(
             arrayOf("image/png"),
             null,
         )
-        return outFile.toUri().toString() to relativePath
+        return SavedFrameInfo(
+            uri = outFile.toUri().toString(),
+            fileName = outFile.name,
+            relativePath = "$relativeDir/${outFile.name}",
+        )
+    }
+}
+
+private fun querySavedMediaStoreLocation(
+    resolver: ContentResolver,
+    uri: Uri,
+    fallbackName: String,
+    fallbackDir: String,
+): Pair<String, String> = runCatching {
+    val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        arrayOf(
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.RELATIVE_PATH,
+        )
+    } else {
+        arrayOf(MediaStore.Images.Media.DISPLAY_NAME)
+    }
+    resolver.query(
+        uri,
+        projection,
+        null,
+        null,
+        null,
+    )?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val nameIdx = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+            val resolvedName = if (nameIdx >= 0) {
+                cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: fallbackName
+            } else {
+                fallbackName
+            }
+            val resolvedDir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val relIdx = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                if (relIdx >= 0) {
+                    cursor.getString(relIdx)?.takeIf { it.isNotBlank() } ?: fallbackDir
+                } else {
+                    fallbackDir
+                }
+            } else {
+                fallbackDir
+            }
+            return@runCatching resolvedName to resolvedDir
+        }
+    }
+    fallbackName to fallbackDir
+}.getOrDefault(fallbackName to fallbackDir)
+
+private fun resolveUniqueFile(directory: File, requestedName: String): File {
+    val initial = File(
+        directory,
+        requestedName,
+    )
+    if (!initial.exists()) return initial
+    val dotIdx = requestedName.lastIndexOf('.')
+    val stem = if (dotIdx > 0) {
+        requestedName.substring(
+            startIndex = 0,
+            endIndex = dotIdx,
+        )
+    } else {
+        requestedName
+    }
+    val ext = if (dotIdx > 0) requestedName.substring(dotIdx) else ""
+    var counter = 1
+    while (true) {
+        val candidate = File(
+            directory,
+            "$stem ($counter)$ext",
+        )
+        if (!candidate.exists()) return candidate
+        counter++
     }
 }

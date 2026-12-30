@@ -124,9 +124,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import org.koin.android.ext.android.getKoin
 import org.koin.android.ext.android.inject
@@ -1766,9 +1766,11 @@ class PlayerService : MediaSessionService() {
         }
     }
 
+    private fun JsonObject.primitive(key: String): JsonPrimitive? = this[key] as? JsonPrimitive
+
     private suspend fun handleBridgeRpc(clientId: String, request: JsonObject): JsonObject {
-        val cmd = request["cmd"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
-        val reqId = request["id"]?.jsonPrimitive?.contentOrNull
+        val cmd = request.primitive("cmd")?.contentOrNull?.trim()?.lowercase()
+        val reqId = request.primitive("id")?.contentOrNull
         if (cmd.isNullOrEmpty()) {
             return buildBridgeResponse(
                 ok = false,
@@ -1788,9 +1790,9 @@ class PlayerService : MediaSessionService() {
                     )
 
                     "turbo" -> {
-                        val on = request["on"]?.jsonPrimitive?.booleanOrNull ?: true
-                        val targetSpeed = request["val"]?.jsonPrimitive?.floatOrNull
-                            ?: request["speed"]?.jsonPrimitive?.floatOrNull
+                        val on = request.primitive("on")?.booleanOrNull ?: true
+                        val targetSpeed = request.primitive("val")?.floatOrNull
+                            ?: request.primitive("speed")?.floatOrNull
                             ?: 2.0f
                         handleTurboRpc(
                             clientId = clientId,
@@ -1809,8 +1811,16 @@ class PlayerService : MediaSessionService() {
                         val explicitOn = if (cmd == "toggle_floating_controls") {
                             null
                         } else {
-                            request["on"]?.jsonPrimitive?.booleanOrNull
-                                ?: request["visible"]?.jsonPrimitive?.booleanOrNull
+                            request.primitive("on")?.booleanOrNull
+                                ?: request.primitive("visible")?.booleanOrNull
+                                ?: request.primitive("enabled")?.booleanOrNull
+                                ?: request.primitive("show")?.booleanOrNull
+                                ?: return@runCatching buildBridgeResponse(
+                                    ok = false,
+                                    id = reqId,
+                                    cmd = cmd,
+                                    error = "missing_boolean_value",
+                                )
                         }
                         val nextVisible = updateFloatingControlsPreference(visible = explicitOn)
                         buildBridgeResponse(
@@ -1827,11 +1837,11 @@ class PlayerService : MediaSessionService() {
                     }
 
                     "capture_frame" -> {
-                        val saveBookmark = request["bookmark"]?.jsonPrimitive?.booleanOrNull
-                            ?: request["saveBookmark"]?.jsonPrimitive?.booleanOrNull
-                            ?: request["save_bookmark"]?.jsonPrimitive?.booleanOrNull
+                        val saveBookmark = request.primitive("bookmark")?.booleanOrNull
+                            ?: request.primitive("saveBookmark")?.booleanOrNull
+                            ?: request.primitive("save_bookmark")?.booleanOrNull
                             ?: false
-                        val label = request["label"]?.jsonPrimitive?.contentOrNull
+                        val label = request.primitive("label")?.contentOrNull
                         handleCaptureFrameRpc(
                             reqId = reqId,
                             saveBookmark = saveBookmark,
@@ -1867,28 +1877,28 @@ class PlayerService : MediaSessionService() {
                     else -> {
                         val command = BridgeCommand(
                             cmd = cmd,
-                            ms = request["ms"]?.jsonPrimitive?.longOrNull,
-                            deltaMs = request["deltaMs"]?.jsonPrimitive?.longOrNull
-                                ?: request["delta_ms"]?.jsonPrimitive?.longOrNull,
-                            dir = request["dir"]?.jsonPrimitive?.intOrNull,
-                            speed = request["val"]?.jsonPrimitive?.floatOrNull
-                                ?: request["speed"]?.jsonPrimitive?.floatOrNull,
-                            on = request["on"]?.jsonPrimitive?.booleanOrNull,
-                            preset = request["preset"]?.jsonPrimitive?.contentOrNull,
-                            aMs = request["aMs"]?.jsonPrimitive?.longOrNull
-                                ?: request["a_ms"]?.jsonPrimitive?.longOrNull,
-                            bMs = request["bMs"]?.jsonPrimitive?.longOrNull
-                                ?: request["b_ms"]?.jsonPrimitive?.longOrNull,
-                            clear = request["clear"]?.jsonPrimitive?.booleanOrNull == true,
-                            mb = request["mb"]?.jsonPrimitive?.intOrNull,
-                            label = request["label"]?.jsonPrimitive?.contentOrNull,
-                            uri = request["uri"]?.jsonPrimitive?.contentOrNull,
-                            posMs = request["position_ms"]?.jsonPrimitive?.longOrNull
-                                ?: request["positionMs"]?.jsonPrimitive?.longOrNull
-                                ?: request["posMs"]?.jsonPrimitive?.longOrNull
-                                ?: request["pos_ms"]?.jsonPrimitive?.longOrNull,
-                            displayId = request["displayId"]?.jsonPrimitive?.intOrNull
-                                ?: request["display_id"]?.jsonPrimitive?.intOrNull,
+                            ms = request.primitive("ms")?.longOrNull,
+                            deltaMs = request.primitive("deltaMs")?.longOrNull
+                                ?: request.primitive("delta_ms")?.longOrNull,
+                            dir = request.primitive("dir")?.intOrNull,
+                            speed = request.primitive("val")?.floatOrNull
+                                ?: request.primitive("speed")?.floatOrNull,
+                            on = request.primitive("on")?.booleanOrNull,
+                            preset = request.primitive("preset")?.contentOrNull,
+                            aMs = request.primitive("aMs")?.longOrNull
+                                ?: request.primitive("a_ms")?.longOrNull,
+                            bMs = request.primitive("bMs")?.longOrNull
+                                ?: request.primitive("b_ms")?.longOrNull,
+                            clear = request.primitive("clear")?.booleanOrNull == true,
+                            mb = request.primitive("mb")?.intOrNull,
+                            label = request.primitive("label")?.contentOrNull,
+                            uri = request.primitive("uri")?.contentOrNull,
+                            posMs = request.primitive("position_ms")?.longOrNull
+                                ?: request.primitive("positionMs")?.longOrNull
+                                ?: request.primitive("posMs")?.longOrNull
+                                ?: request.primitive("pos_ms")?.longOrNull,
+                            displayId = request.primitive("displayId")?.intOrNull
+                                ?: request.primitive("display_id")?.intOrNull,
                         )
                         executeBridgeCommand(command)
                         buildBridgeResponse(
@@ -2010,7 +2020,7 @@ class PlayerService : MediaSessionService() {
     }
 
     private suspend fun handleListBookmarksRpc(reqId: String?, request: JsonObject): JsonObject {
-        val mediaUri = request["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val mediaUri = request.primitive("uri")?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: mediaSession?.player?.currentMediaItem?.mediaId
             ?: return buildBridgeResponse(
                 ok = false,
@@ -2051,7 +2061,7 @@ class PlayerService : MediaSessionService() {
 
     private suspend fun handleAddBookmarkRpc(reqId: String?, request: JsonObject): JsonObject {
         val player = mediaSession?.player
-        val mediaUri = request["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val mediaUri = request.primitive("uri")?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: player?.currentMediaItem?.mediaId
             ?: return buildBridgeResponse(
                 ok = false,
@@ -2066,13 +2076,22 @@ class PlayerService : MediaSessionService() {
                 cmd = "add_bookmark",
                 error = "bookmark_repository_unavailable",
             )
-        val posMs = request["position_ms"]?.jsonPrimitive?.longOrNull
-            ?: request["positionMs"]?.jsonPrimitive?.longOrNull
-            ?: request["pos_ms"]?.jsonPrimitive?.longOrNull
-            ?: request["posMs"]?.jsonPrimitive?.longOrNull
+        val rawSeconds = request.primitive("seconds")?.doubleOrNull
+            ?: request.primitive("timeSec")?.doubleOrNull
+            ?: request.primitive("time_sec")?.doubleOrNull
+        val secondsPosMs = rawSeconds?.takeIf { it >= 0.0 }?.let { (it * 1000.0).roundToLong() }
+        val rawTimestamp = request.primitive("timestamp")?.contentOrNull
+            ?: request.primitive("time")?.contentOrNull
+        val tsPosMs = rawTimestamp?.let(::parseTimestampToMs)
+        val posMs = request.primitive("position_ms")?.longOrNull
+            ?: request.primitive("positionMs")?.longOrNull
+            ?: request.primitive("pos_ms")?.longOrNull
+            ?: request.primitive("posMs")?.longOrNull
+            ?: secondsPosMs
+            ?: tsPosMs
             ?: player?.currentPosition?.coerceAtLeast(0L)
             ?: 0L
-        val label = request["label"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val label = request.primitive("label")?.contentOrNull.orEmpty()
         val created = repo.addBookmark(
             mediaUri = mediaUri,
             positionMs = posMs,
@@ -2093,15 +2112,15 @@ class PlayerService : MediaSessionService() {
     }
 
     private suspend fun handleRenameBookmarkRpc(reqId: String?, request: JsonObject): JsonObject {
-        val bookmarkId = request["bookmark_id"]?.jsonPrimitive?.longOrNull
-            ?: request["bookmarkId"]?.jsonPrimitive?.longOrNull
+        val bookmarkId = request.primitive("bookmark_id")?.longOrNull
+            ?: request.primitive("bookmarkId")?.longOrNull
             ?: return buildBridgeResponse(
                 ok = false,
                 id = reqId,
                 cmd = "rename_bookmark",
                 error = "missing_bookmark_id",
             )
-        val label = request["label"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val label = request.primitive("label")?.contentOrNull.orEmpty()
         val repo = lectureBookmarkRepository
             ?: return buildBridgeResponse(
                 ok = false,
@@ -2132,8 +2151,8 @@ class PlayerService : MediaSessionService() {
     }
 
     private suspend fun handleDeleteBookmarkRpc(reqId: String?, request: JsonObject): JsonObject {
-        val bookmarkId = request["bookmark_id"]?.jsonPrimitive?.longOrNull
-            ?: request["bookmarkId"]?.jsonPrimitive?.longOrNull
+        val bookmarkId = request.primitive("bookmark_id")?.longOrNull
+            ?: request.primitive("bookmarkId")?.longOrNull
             ?: return buildBridgeResponse(
                 ok = false,
                 id = reqId,
@@ -2163,7 +2182,7 @@ class PlayerService : MediaSessionService() {
     }
 
     private suspend fun handleImportBookmarksRpc(reqId: String?, request: JsonObject): JsonObject {
-        val mediaUri = request["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val mediaUri = request.primitive("uri")?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: mediaSession?.player?.currentMediaItem?.mediaId
             ?: return buildBridgeResponse(
                 ok = false,
@@ -2180,9 +2199,9 @@ class PlayerService : MediaSessionService() {
             )
         val arrayPayload = (request["bookmarks"] as? JsonArray)
             ?: (request["items"] as? JsonArray)
-        val textPayload = request["text"]?.jsonPrimitive?.contentOrNull
-            ?: request["content"]?.jsonPrimitive?.contentOrNull
-            ?: request["data"]?.jsonPrimitive?.contentOrNull
+        val textPayload = request.primitive("text")?.contentOrNull
+            ?: request.primitive("content")?.contentOrNull
+            ?: request.primitive("data")?.contentOrNull
         val parsed = when {
             arrayPayload != null -> parseBookmarksFromJsonArray(arrayPayload)
 

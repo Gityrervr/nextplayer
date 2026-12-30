@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
@@ -53,11 +51,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,20 +73,27 @@ import dev.anilbeesetti.nextplayer.feature.player.service.exportBookmarksAsJson
 import dev.anilbeesetti.nextplayer.feature.player.service.exportBookmarksAsMarkdown
 import dev.anilbeesetti.nextplayer.feature.player.service.formatBookmarkTimestamp
 import dev.anilbeesetti.nextplayer.feature.player.service.parseBookmarks
+import dev.anilbeesetti.nextplayer.feature.player.service.sanitizeTitleForFileName
 import dev.anilbeesetti.nextplayer.feature.player.state.CuesState
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @OptIn(UnstableApi::class)
 @Composable
 internal fun BoxScope.TranscriptSideDrawer(
     show: Boolean,
+    selectedTab: Int,
+    showImportDialog: Boolean,
+    importDraft: String,
     mediaId: String?,
     player: Player,
     cuesState: CuesState,
     bookmarks: List<LectureBookmark>,
+    onSelectTab: (Int) -> Unit,
+    onSetShowImportDialog: (show: Boolean, resetDraft: Boolean) -> Unit,
+    onSetImportDraft: (String) -> Unit,
+    onPickImportFile: () -> Unit,
+    onExportJsonFile: (suggestedFileName: String, content: String) -> Unit,
+    onExportMarkdownFile: (suggestedFileName: String, content: String) -> Unit,
     onSeekTo: (Long) -> Unit,
     onRenameBookmark: (Long, String) -> Unit,
     onImportBookmarks: (List<Pair<Long, String>>, (Int) -> Unit) -> Unit,
@@ -99,7 +102,6 @@ internal fun BoxScope.TranscriptSideDrawer(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val coroutineScope = rememberCoroutineScope()
     val activeMediaId = mediaId ?: player.currentMediaItem?.mediaId
     val mediaTitle = player.currentMediaItem?.mediaMetadata?.title?.toString()
     val subtitleUris = remember(activeMediaId) {
@@ -112,94 +114,10 @@ internal fun BoxScope.TranscriptSideDrawer(
     val liveFallbackCues = remember(activeMediaId) { mutableStateListOf<TranscriptCue>() }
     var searchQuery by remember(activeMediaId) { mutableStateOf("") }
     var autoScroll by remember { mutableStateOf(true) }
-    var selectedTab by remember { mutableIntStateOf(0) }
     var currentPosMs by remember { mutableStateOf(0L) }
     var editingBookmark by remember { mutableStateOf<LectureBookmark?>(null) }
     var editLabelDraft by remember { mutableStateOf("") }
-    var showImportDialog by remember { mutableStateOf(false) }
-    var importDraft by remember { mutableStateOf("") }
     var showExportDialog by remember { mutableStateOf(false) }
-
-    val importFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        coroutineScope.launch {
-            val content = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                        it.readText()
-                    }
-                }.getOrNull()
-            }
-            if (content != null) {
-                importDraft = content
-            } else {
-                Toast.makeText(
-                    context,
-                    coreUiR.string.bookmarks_import_read_failed,
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
-
-    val exportJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val payload = exportBookmarksAsJson(
-            bookmarks = bookmarks,
-            mediaUri = activeMediaId,
-            title = mediaTitle,
-        )
-        coroutineScope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
-                        it.write(payload)
-                    } != null
-                }.getOrDefault(false)
-            }
-            Toast.makeText(
-                context,
-                if (saved) {
-                    coreUiR.string.bookmarks_exported_file
-                } else {
-                    coreUiR.string.bookmarks_export_failed
-                },
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
-
-    val exportMarkdownLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/markdown"),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val payload = exportBookmarksAsMarkdown(
-            bookmarks = bookmarks,
-            title = mediaTitle,
-        )
-        coroutineScope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
-                        it.write(payload)
-                    } != null
-                }.getOrDefault(false)
-            }
-            Toast.makeText(
-                context,
-                if (saved) {
-                    coreUiR.string.bookmarks_exported_file
-                } else {
-                    coreUiR.string.bookmarks_export_failed
-                },
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
 
     LaunchedEffect(
         activeMediaId,
@@ -341,14 +259,14 @@ internal fun BoxScope.TranscriptSideDrawer(
                 ) {
                     FilterChip(
                         selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
+                        onClick = { onSelectTab(0) },
                         label = {
                             Text(text = stringResource(coreUiR.string.transcript_tab_subtitles))
                         },
                     )
                     FilterChip(
                         selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
+                        onClick = { onSelectTab(1) },
                         label = {
                             val tabLabel = stringResource(coreUiR.string.transcript_tab_bookmarks)
                             Text(text = "$tabLabel (${bookmarks.size})")
@@ -429,8 +347,10 @@ internal fun BoxScope.TranscriptSideDrawer(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                importDraft = ""
-                                showImportDialog = true
+                                onSetShowImportDialog(
+                                    true,
+                                    true,
+                                )
                             },
                             modifier = Modifier.weight(1f),
                         ) {
@@ -477,7 +397,10 @@ internal fun BoxScope.TranscriptSideDrawer(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            itemsIndexed(bookmarks) { _, bookmark ->
+                            itemsIndexed(
+                                items = bookmarks,
+                                key = { _, bookmark -> bookmark.id },
+                            ) { _, bookmark ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -600,7 +523,12 @@ internal fun BoxScope.TranscriptSideDrawer(
     if (showImportDialog) {
         val parsedEntries = remember(importDraft) { parseBookmarks(importDraft) }
         AlertDialog(
-            onDismissRequest = { showImportDialog = false },
+            onDismissRequest = {
+                onSetShowImportDialog(
+                    false,
+                    false,
+                )
+            },
             title = {
                 Text(text = stringResource(coreUiR.string.import_bookmarks_title))
             },
@@ -611,17 +539,7 @@ internal fun BoxScope.TranscriptSideDrawer(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(
-                            onClick = {
-                                importFileLauncher.launch(
-                                    arrayOf(
-                                        "application/json",
-                                        "text/plain",
-                                        "text/markdown",
-                                        "text/*",
-                                        "*/*",
-                                    ),
-                                )
-                            },
+                            onClick = onPickImportFile,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(text = stringResource(coreUiR.string.import_from_file))
@@ -637,7 +555,13 @@ internal fun BoxScope.TranscriptSideDrawer(
                                     ?.coerceToText(context)
                                     ?.toString()
                                 if (!clipText.isNullOrBlank()) {
-                                    importDraft = clipText
+                                    onSetImportDraft(clipText)
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        coreUiR.string.clipboard_empty,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -647,7 +571,7 @@ internal fun BoxScope.TranscriptSideDrawer(
                     }
                     OutlinedTextField(
                         value = importDraft,
-                        onValueChange = { importDraft = it },
+                        onValueChange = onSetImportDraft,
                         placeholder = {
                             Text(text = stringResource(coreUiR.string.import_bookmarks_hint))
                         },
@@ -689,14 +613,24 @@ internal fun BoxScope.TranscriptSideDrawer(
                                 Toast.LENGTH_SHORT,
                             ).show()
                         }
-                        showImportDialog = false
+                        onSetShowImportDialog(
+                            false,
+                            true,
+                        )
                     },
                 ) {
                     Text(text = stringResource(coreUiR.string.import_action))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) {
+                TextButton(
+                    onClick = {
+                        onSetShowImportDialog(
+                            false,
+                            false,
+                        )
+                    },
+                ) {
                     Text(text = stringResource(coreUiR.string.cancel))
                 }
             },
@@ -705,16 +639,7 @@ internal fun BoxScope.TranscriptSideDrawer(
 
     if (showExportDialog) {
         val baseExportName = remember(mediaTitle) {
-            mediaTitle
-                ?.substringBeforeLast('.')
-                ?.replace(
-                    regex = Regex("[^A-Za-z0-9._-]+"),
-                    replacement = "_",
-                )
-                ?.trim('_')
-                ?.take(40)
-                ?.ifBlank { "bookmarks" }
-                ?: "bookmarks"
+            sanitizeTitleForFileName(mediaTitle).take(40).ifBlank { "bookmarks" }
         }
         AlertDialog(
             onDismissRequest = { showExportDialog = false },
@@ -770,8 +695,16 @@ internal fun BoxScope.TranscriptSideDrawer(
                     }
                     OutlinedButton(
                         onClick = {
+                            val payload = exportBookmarksAsJson(
+                                bookmarks = bookmarks,
+                                mediaUri = activeMediaId,
+                                title = mediaTitle,
+                            )
                             showExportDialog = false
-                            exportJsonLauncher.launch("${baseExportName}_bookmarks.json")
+                            onExportJsonFile(
+                                "${baseExportName}_bookmarks.json",
+                                payload,
+                            )
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -779,8 +712,15 @@ internal fun BoxScope.TranscriptSideDrawer(
                     }
                     OutlinedButton(
                         onClick = {
+                            val payload = exportBookmarksAsMarkdown(
+                                bookmarks = bookmarks,
+                                title = mediaTitle,
+                            )
                             showExportDialog = false
-                            exportMarkdownLauncher.launch("${baseExportName}_bookmarks.md")
+                            onExportMarkdownFile(
+                                "${baseExportName}_bookmarks.md",
+                                payload,
+                            )
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {

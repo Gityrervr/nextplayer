@@ -22,12 +22,18 @@ import kotlinx.coroutines.launch
 fun rememberControlsVisibilityState(player: Player, hideAfter: Duration): ControlsVisibilityState {
     val activity = LocalActivity.current
     val coroutineScope = rememberCoroutineScope()
-    val controlsVisibilityState = remember {
+    val controlsVisibilityState = remember(player) {
         ControlsVisibilityState(
             player = player,
             hideAfter = hideAfter,
             scope = coroutineScope,
         )
+    }
+    LaunchedEffect(
+        controlsVisibilityState,
+        hideAfter,
+    ) {
+        controlsVisibilityState.updateHideAfter(hideAfter)
     }
     LaunchedEffect(key1 = player) { controlsVisibilityState.observe() }
     LaunchedEffect(
@@ -50,10 +56,11 @@ fun rememberControlsVisibilityState(player: Player, hideAfter: Duration): Contro
 @Stable
 class ControlsVisibilityState(
     private val player: Player,
-    private val hideAfter: Duration,
+    hideAfter: Duration,
     private val scope: CoroutineScope,
 ) {
     private var autoHideControlsJob: Job? = null
+    private var hideAfterDuration: Duration = hideAfter
 
     var controlsVisible: Boolean by mutableStateOf(value = true)
         private set
@@ -61,7 +68,15 @@ class ControlsVisibilityState(
     var controlsLocked: Boolean by mutableStateOf(value = false)
         private set
 
-    fun showControls(duration: Duration = hideAfter) {
+    fun updateHideAfter(duration: Duration) {
+        if (hideAfterDuration == duration) return
+        hideAfterDuration = duration
+        if (controlsVisible && player.isPlaying) {
+            autoHideControls(duration = duration)
+        }
+    }
+
+    fun showControls(duration: Duration = hideAfterDuration) {
         controlsVisible = true
         autoHideControls(duration = duration)
     }
@@ -89,6 +104,9 @@ class ControlsVisibilityState(
     }
 
     suspend fun observe() {
+        if (player.isPlaying && controlsVisible) {
+            autoHideControls()
+        }
         player.listen { events ->
             if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
                 if (player.isPlaying) {
@@ -98,7 +116,7 @@ class ControlsVisibilityState(
         }
     }
 
-    private fun autoHideControls(duration: Duration = hideAfter) {
+    private fun autoHideControls(duration: Duration = hideAfterDuration) {
         autoHideControlsJob?.cancel()
         if (duration <= Duration.ZERO) return
         autoHideControlsJob = scope.launch {

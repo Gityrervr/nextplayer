@@ -49,6 +49,11 @@ class PlayerViewModel(
         val setAbRepeat: (aMs: Long?, bMs: Long?, clear: Boolean) -> Unit = { _, _, _ -> },
         val stepFrame: (dir: Int) -> Unit = {},
         val applySkipSilencePreset: (SkipSilencePreset) -> Unit = {},
+        val pickBookmarkImportFile: () -> Unit = {},
+        val exportBookmarksJsonFile: (suggestedFileName: String, content: String) -> Unit =
+            { _, _ -> },
+        val exportBookmarksMarkdownFile: (suggestedFileName: String, content: String) -> Unit =
+            { _, _ -> },
     )
 
     private var bookmarksJob: Job? = null
@@ -154,6 +159,33 @@ class PlayerViewModel(
             is PlayerAction.DismissTranscriptDrawer -> stateInternal.update {
                 it.copy(isTranscriptDrawerOpen = false)
             }
+
+            is PlayerAction.SelectTranscriptTab -> stateInternal.update {
+                it.copy(selectedTranscriptTab = action.tab)
+            }
+
+            is PlayerAction.SetShowBookmarkImportDialog -> stateInternal.update {
+                it.copy(
+                    showBookmarkImportDialog = action.show,
+                    bookmarkImportDraft = if (action.resetDraft) "" else it.bookmarkImportDraft,
+                )
+            }
+
+            is PlayerAction.SetBookmarkImportDraft -> stateInternal.update {
+                it.copy(bookmarkImportDraft = action.draft)
+            }
+
+            is PlayerAction.PickBookmarkImportFile -> output.pickBookmarkImportFile()
+
+            is PlayerAction.ExportBookmarksJsonFile -> output.exportBookmarksJsonFile(
+                action.suggestedFileName,
+                action.content,
+            )
+
+            is PlayerAction.ExportBookmarksMarkdownFile -> output.exportBookmarksMarkdownFile(
+                action.suggestedFileName,
+                action.content,
+            )
         }
     }
 
@@ -368,6 +400,9 @@ data class PlayerUiState(
     val bookmarks: List<LectureBookmark> = emptyList(),
     val abLoopState: AbLoopState = AbLoopState(),
     val isTranscriptDrawerOpen: Boolean = false,
+    val selectedTranscriptTab: Int = 0,
+    val showBookmarkImportDialog: Boolean = false,
+    val bookmarkImportDraft: String = "",
     val skipSilenceEnabled: Boolean? = null,
 )
 
@@ -419,4 +454,21 @@ sealed interface PlayerAction {
     data class ApplySkipSilencePreset(val preset: SkipSilencePreset) : PlayerAction
     data object ToggleTranscriptDrawer : PlayerAction
     data object DismissTranscriptDrawer : PlayerAction
+    data class SelectTranscriptTab(val tab: Int) : PlayerAction
+    data class SetShowBookmarkImportDialog(
+        val show: Boolean,
+        val resetDraft: Boolean = false,
+    ) : PlayerAction
+
+    data class SetBookmarkImportDraft(val draft: String) : PlayerAction
+    data object PickBookmarkImportFile : PlayerAction
+    data class ExportBookmarksJsonFile(
+        val suggestedFileName: String,
+        val content: String,
+    ) : PlayerAction
+
+    data class ExportBookmarksMarkdownFile(
+        val suggestedFileName: String,
+        val content: String,
+    ) : PlayerAction
 }

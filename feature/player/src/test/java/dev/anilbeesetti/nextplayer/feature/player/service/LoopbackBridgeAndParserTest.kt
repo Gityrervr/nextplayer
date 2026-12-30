@@ -325,5 +325,75 @@ class LoopbackBridgeAndParserTest {
                 viewHeight = 1080,
             ),
         )
+        assertEquals(
+            "Lecture_1.2_-_Fluids",
+            sanitizeTitleForFileName("Lecture 1.2 - Fluids.mp4"),
+        )
+    }
+
+    @Test
+    fun parseBookmarksHandlesEdgePlainTextSingleObjectAndNonPrimitiveJson() {
+        val edgeText = """
+            12:345 bogus
+            12:34:567 also bogus
+            - 00:05 -3dB gain
+            (05:30) Paren timestamp
+            01:15: Colon label
+            02:00-HyphenLabel
+        """.trimIndent()
+        val parsedEdge = parseBookmarks(edgeText)
+        assertEquals(
+            listOf(
+                BookmarkEntry(
+                    positionMs = 5_000L,
+                    label = "-3dB gain",
+                ),
+                BookmarkEntry(
+                    positionMs = 330_000L,
+                    label = "Paren timestamp",
+                ),
+                BookmarkEntry(
+                    positionMs = 75_000L,
+                    label = "Colon label",
+                ),
+                BookmarkEntry(
+                    positionMs = 120_000L,
+                    label = "HyphenLabel",
+                ),
+            ),
+            parsedEdge,
+        )
+
+        val singleObj = parseBookmarks("""{"positionMs": 5000, "label": "SingleObj"}""")
+        assertEquals(
+            listOf(
+                BookmarkEntry(
+                    positionMs = 5_000L,
+                    label = "SingleObj",
+                ),
+            ),
+            singleObj,
+        )
+
+        val mixedMalformed = """
+            [
+              {"positionMs": 1000, "label": {"nested": true}, "title": "Fallback"},
+              {"timestamp": {"bad": 1}, "label": "Skipped"},
+              {"positionMs": 2000, "label": [1, 2]}
+            ]
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                BookmarkEntry(
+                    positionMs = 1_000L,
+                    label = "Fallback",
+                ),
+                BookmarkEntry(
+                    positionMs = 2_000L,
+                    label = "",
+                ),
+            ),
+            parseBookmarks(mixedMalformed),
+        )
     }
 }

@@ -168,11 +168,19 @@ fun FloatingPlayerControls(
                             if (delta.getDistance() > touchSlop) {
                                 dragging = true
                                 onInteraction()
-                                positionState.offsetX = (positionState.offsetX + delta.x).coerceIn(
+                                val baseX = positionState.offsetX.coerceIn(
                                     minimumValue = 0f,
                                     maximumValue = maxOffsetX,
                                 )
-                                positionState.offsetY = (positionState.offsetY + delta.y).coerceIn(
+                                val baseY = positionState.offsetY.coerceIn(
+                                    minimumValue = 0f,
+                                    maximumValue = maxOffsetY,
+                                )
+                                positionState.offsetX = (baseX + delta.x).coerceIn(
+                                    minimumValue = 0f,
+                                    maximumValue = maxOffsetX,
+                                )
+                                positionState.offsetY = (baseY + delta.y).coerceIn(
                                     minimumValue = 0f,
                                     maximumValue = maxOffsetY,
                                 )

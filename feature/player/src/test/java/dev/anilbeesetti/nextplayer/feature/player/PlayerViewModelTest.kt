@@ -209,4 +209,58 @@ class PlayerViewModelTest {
                 viewModel.state.value.bookmarks.single().label,
             )
         }
+
+    @Test
+    fun `transcript bookmark import dialog state and SAF outputs survive viewmodel actions`() =
+        runTest(context = dispatcher) {
+            var pickedFile = false
+            var exportedJson: Pair<String, String>? = null
+            var exportedMd: Pair<String, String>? = null
+            viewModel.output = viewModel.output.copy(
+                pickBookmarkImportFile = { pickedFile = true },
+                exportBookmarksJsonFile = { name, body -> exportedJson = name to body },
+                exportBookmarksMarkdownFile = { name, body -> exportedMd = name to body },
+            )
+
+            viewModel.onAction(PlayerAction.SelectTranscriptTab(tab = 1))
+            viewModel.onAction(
+                PlayerAction.SetShowBookmarkImportDialog(
+                    show = true,
+                    resetDraft = true,
+                ),
+            )
+            viewModel.onAction(PlayerAction.SetBookmarkImportDraft(draft = "05:30 Intro"))
+            viewModel.onAction(PlayerAction.PickBookmarkImportFile)
+            viewModel.onAction(
+                PlayerAction.ExportBookmarksJsonFile(
+                    suggestedFileName = "lec_bookmarks.json",
+                    content = "{}",
+                ),
+            )
+            viewModel.onAction(
+                PlayerAction.ExportBookmarksMarkdownFile(
+                    suggestedFileName = "lec_bookmarks.md",
+                    content = "# Bookmarks",
+                ),
+            )
+
+            assertEquals(
+                1,
+                viewModel.state.value.selectedTranscriptTab,
+            )
+            assertTrue(viewModel.state.value.showBookmarkImportDialog)
+            assertEquals(
+                "05:30 Intro",
+                viewModel.state.value.bookmarkImportDraft,
+            )
+            assertTrue(pickedFile)
+            assertEquals(
+                "lec_bookmarks.json" to "{}",
+                exportedJson,
+            )
+            assertEquals(
+                "lec_bookmarks.md" to "# Bookmarks",
+                exportedMd,
+            )
+        }
 }

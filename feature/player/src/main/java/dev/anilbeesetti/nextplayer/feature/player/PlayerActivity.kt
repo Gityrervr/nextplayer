@@ -18,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -187,6 +188,19 @@ class PlayerActivity : ComponentActivity() {
     private val subtitleFileSuspendLauncher =
         registerForSuspendActivityResult(contract = OpenDocumentAtInitialUri())
 
+    private val bookmarkImportFileLauncher =
+        registerForSuspendActivityResult(contract = ActivityResultContracts.OpenDocument())
+
+    private val bookmarkExportJsonLauncher =
+        registerForSuspendActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/json"),
+        )
+
+    private val bookmarkExportMarkdownLauncher =
+        registerForSuspendActivityResult(
+            contract = ActivityResultContracts.CreateDocument("text/markdown"),
+        )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val request = PlayerApi(intent)
         if (request.launchInBackground) setTheme(R.style.NextPlayer_Background)
@@ -346,6 +360,21 @@ class PlayerActivity : ComponentActivity() {
         applySkipSilencePreset = { preset ->
             mediaController?.applySkipSilencePreset(preset = preset)
         },
+        pickBookmarkImportFile = ::pickBookmarkImportFile,
+        exportBookmarksJsonFile = { suggestedFileName, content ->
+            exportBookmarksFile(
+                isJson = true,
+                suggestedFileName = suggestedFileName,
+                content = content,
+            )
+        },
+        exportBookmarksMarkdownFile = { suggestedFileName, content ->
+            exportBookmarksFile(
+                isJson = false,
+                suggestedFileName = suggestedFileName,
+                content = content,
+            )
+        },
     )
 
     private suspend fun currentMediaDirectory(): Uri? {
@@ -410,6 +439,76 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun pickBookmarkImportFile() {
+        lifecycleScope.launch {
+            val uri = runCatching {
+                bookmarkImportFileLauncher.launch(
+                    arrayOf(
+                        "application/json",
+                        "text/plain",
+                        "text/markdown",
+                        "text/*",
+                        "*/*",
+                    ),
+                )
+            }.getOrNull() ?: return@launch
+            val content = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                        it.readText()
+                    }
+                }.getOrNull()
+            }
+            if (content != null) {
+                viewModel.onAction(PlayerAction.SelectTranscriptTab(tab = 1))
+                viewModel.onAction(PlayerAction.SetBookmarkImportDraft(draft = content))
+                viewModel.onAction(PlayerAction.SetShowBookmarkImportDialog(show = true))
+            } else {
+                Toast.makeText(
+                    this@PlayerActivity,
+                    coreUiR.string.bookmarks_import_read_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    private fun exportBookmarksFile(
+        isJson: Boolean,
+        suggestedFileName: String,
+        content: String,
+    ) {
+        lifecycleScope.launch {
+            val uri = runCatching {
+                if (isJson) {
+                    bookmarkExportJsonLauncher.launch(suggestedFileName)
+                } else {
+                    bookmarkExportMarkdownLauncher.launch(suggestedFileName)
+                }
+            }.getOrNull() ?: return@launch
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = runCatching {
+                        contentResolver.openOutputStream(
+                            uri,
+                            "wt",
+                        )
+                    }.getOrNull() ?: contentResolver.openOutputStream(uri)
+                    stream?.bufferedWriter()?.use { it.write(content) } != null
+                }.getOrDefault(false)
+            }
+            Toast.makeText(
+                this@PlayerActivity,
+                if (saved) {
+                    coreUiR.string.bookmarks_exported_file
+                } else {
+                    coreUiR.string.bookmarks_export_failed
+                },
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
     private fun onControllerStopped() {
         playbackRequestJob?.cancel()
         mediaController?.run {
@@ -423,6 +522,9 @@ class PlayerActivity : ComponentActivity() {
                 playInBackground || (playerApi.sticky ?: playerPreferences.autoBackgroundPlay)
             if (subtitleFileSuspendLauncher.isAwaitingResult ||
                 audioFileSuspendLauncher.isAwaitingResult ||
+                bookmarkImportFileLauncher.isAwaitingResult ||
+                bookmarkExportJsonLauncher.isAwaitingResult ||
+                bookmarkExportMarkdownLauncher.isAwaitingResult ||
                 !shouldPlayInBackground
             ) {
                 pause()

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -186,6 +187,7 @@ internal fun MediaPlayerContent(
     var namedBookmarkLabel by remember { mutableStateOf("") }
     var captureBookmarkDialogPosMs by remember { mutableStateOf<Long?>(null) }
     var captureBookmarkLabel by remember { mutableStateOf("") }
+    var captureDialogWasPlaying by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.skipSilenceEnabled) {
         state.skipSilenceEnabled?.let(playbackParametersState::syncSkipSilenceEnabled)
@@ -213,13 +215,21 @@ internal fun MediaPlayerContent(
         }
     }
 
-    fun triggerFrameCapture(saveBookmark: Boolean, label: String? = null) {
+    fun triggerFrameCapture(
+        saveBookmark: Boolean,
+        label: String? = null,
+        onCompleted: () -> Unit = {},
+    ) {
         coroutineScope.launch {
-            val result = captureCleanVideoFrame(
-                context = context,
-                rootView = rootView,
-                player = player,
-            )
+            val result = try {
+                captureCleanVideoFrame(
+                    context = context,
+                    rootView = rootView,
+                    player = player,
+                )
+            } finally {
+                onCompleted()
+            }
             if (result.ok) {
                 if (saveBookmark) {
                     val resolvedLabel = label?.trim().orEmpty().ifEmpty {
@@ -451,6 +461,11 @@ internal fun MediaPlayerContent(
                 },
                 onCaptureFrameLongClick = {
                     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val wasPlaying = player.isPlaying
+                    captureDialogWasPlaying = wasPlaying
+                    if (wasPlaying) {
+                        player.pause()
+                    }
                     captureBookmarkDialogPosMs = player.currentPosition.coerceAtLeast(0L)
                     captureBookmarkLabel = ""
                     controlsVisibilityState.showControls()
@@ -472,10 +487,46 @@ internal fun MediaPlayerContent(
         }
         TranscriptSideDrawer(
             show = state.isTranscriptDrawerOpen,
+            selectedTab = state.selectedTranscriptTab,
+            showImportDialog = state.showBookmarkImportDialog,
+            importDraft = state.bookmarkImportDraft,
             mediaId = state.currentMediaUri,
             player = player,
             cuesState = cuesState,
             bookmarks = state.bookmarks,
+            onSelectTab = { tab ->
+                onAction(PlayerAction.SelectTranscriptTab(tab = tab))
+            },
+            onSetShowImportDialog = { showDialog, resetDraft ->
+                onAction(
+                    PlayerAction.SetShowBookmarkImportDialog(
+                        show = showDialog,
+                        resetDraft = resetDraft,
+                    ),
+                )
+            },
+            onSetImportDraft = { draft ->
+                onAction(PlayerAction.SetBookmarkImportDraft(draft = draft))
+            },
+            onPickImportFile = {
+                onAction(PlayerAction.PickBookmarkImportFile)
+            },
+            onExportJsonFile = { suggestedFileName, content ->
+                onAction(
+                    PlayerAction.ExportBookmarksJsonFile(
+                        suggestedFileName = suggestedFileName,
+                        content = content,
+                    ),
+                )
+            },
+            onExportMarkdownFile = { suggestedFileName, content ->
+                onAction(
+                    PlayerAction.ExportBookmarksMarkdownFile(
+                        suggestedFileName = suggestedFileName,
+                        content = content,
+                    ),
+                )
+            },
             onSeekTo = { positionMs ->
                 player.seekTo(positionMs)
             },
@@ -557,8 +608,21 @@ internal fun MediaPlayerContent(
             )
         }
         captureBookmarkDialogPosMs?.let { posMs ->
+            fun consumeResumeCallback(): () -> Unit {
+                val shouldResume = captureDialogWasPlaying
+                captureDialogWasPlaying = false
+                return {
+                    if (shouldResume) {
+                        player.play()
+                    }
+                }
+            }
             AlertDialog(
-                onDismissRequest = { captureBookmarkDialogPosMs = null },
+                onDismissRequest = {
+                    val resume = consumeResumeCallback()
+                    captureBookmarkDialogPosMs = null
+                    resume()
+                },
                 title = {
                     Text(text = stringResource(R.string.capture_frame_bookmark_title))
                 },
@@ -578,16 +642,31 @@ internal fun MediaPlayerContent(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        OutlinedButton(
+                            onClick = {
+                                val resume = consumeResumeCallback()
+                                captureBookmarkDialogPosMs = null
+                                triggerFrameCapture(
+                                    saveBookmark = false,
+                                    onCompleted = resume,
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(text = stringResource(R.string.capture_frame_only))
+                        }
                     }
                 },
                 confirmButton = {
                     TextButton(
                         onClick = {
                             val label = captureBookmarkLabel
+                            val resume = consumeResumeCallback()
                             captureBookmarkDialogPosMs = null
                             triggerFrameCapture(
                                 saveBookmark = true,
                                 label = label,
+                                onCompleted = resume,
                             )
                         },
                     ) {
@@ -597,11 +676,12 @@ internal fun MediaPlayerContent(
                 dismissButton = {
                     TextButton(
                         onClick = {
+                            val resume = consumeResumeCallback()
                             captureBookmarkDialogPosMs = null
-                            triggerFrameCapture(saveBookmark = false)
+                            resume()
                         },
                     ) {
-                        Text(text = stringResource(R.string.capture_frame_only))
+                        Text(text = stringResource(R.string.cancel))
                     }
                 },
             )

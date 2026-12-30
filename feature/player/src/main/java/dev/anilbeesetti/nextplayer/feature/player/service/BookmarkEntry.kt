@@ -11,7 +11,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 data class BookmarkEntry(val positionMs: Long, val label: String = "")
@@ -27,9 +26,9 @@ private val bookmarkParseJson = Json {
 }
 
 private val TIMESTAMP_LINE_REGEX = Regex(
-    pattern = "^(?:[-*•]\\s+)?(?:\\d+\\.\\s+)?(?:\\*\\*|`)?\\[?" +
-        "(\\d{1,3}:\\d{2}(?::\\d{2})?(?:[.,]\\d{1,3})?)\\]?(?:\\*\\*|`)?" +
-        "(?:\\s*[-–—|:]\\s*|\\s+)?(.*)$",
+    pattern = "^(?:[-*•]\\s+)?(?:\\d+\\.\\s+)?(?:\\*\\*|`)?[\\[(]?" +
+        "(\\d{1,3}:\\d{2}(?::\\d{2})?(?:[.,]\\d{1,3})?)[\\])]?(?:\\*\\*|`)?" +
+        "(?:$|\\s+(?:[-–—|:]\\s+)?(.*)|[-–—|]\\s*(.*)|:(?!\\d)\\s*(.*))$",
 )
 
 fun formatBookmarkTimestamp(positionMs: Long): String {
@@ -126,8 +125,17 @@ private fun parseBookmarksFromJsonText(trimmed: String): List<BookmarkEntry>? = 
         is JsonObject -> {
             val array = (root["bookmarks"] as? JsonArray)
                 ?: (root["items"] as? JsonArray)
-                ?: return@runCatching emptyList()
-            parseBookmarksFromJsonArray(array)
+            if (array != null) {
+                parseBookmarksFromJsonArray(array)
+            } else {
+                val singlePos = root.extractPositionMs() ?: return@runCatching emptyList()
+                listOf(
+                    BookmarkEntry(
+                        positionMs = singlePos,
+                        label = root.extractLabel(),
+                    ),
+                )
+            }
         }
 
         else -> emptyList()
@@ -142,7 +150,11 @@ private fun parseBookmarksFromPlainText(text: String): List<BookmarkEntry> {
         val match = TIMESTAMP_LINE_REGEX.matchEntire(line) ?: continue
         val timestampToken = match.groupValues[1]
         val positionMs = parseTimestampToMs(timestampToken) ?: continue
-        val label = match.groupValues[2].trim()
+        val label = listOf(
+            match.groupValues[2],
+            match.groupValues[3],
+            match.groupValues[4],
+        ).firstOrNull { it.isNotEmpty() }.orEmpty().trim()
         results.add(
             BookmarkEntry(
                 positionMs = positionMs,
@@ -180,7 +192,8 @@ private fun JsonObject.extractPositionMs(): Long? {
         "time",
     )
     for (key in tsKeys) {
-        val text = this[key]?.jsonPrimitive?.contentOrNull ?: continue
+        val primitive = this[key] as? JsonPrimitive ?: continue
+        val text = primitive.contentOrNull ?: continue
         val parsed = parseTimestampToMs(text)
         if (parsed != null) return parsed
     }
@@ -195,8 +208,9 @@ private fun JsonObject.extractLabel(): String {
         "text",
     )
     for (key in labelKeys) {
-        val text = this[key]?.jsonPrimitive?.contentOrNull
-        if (text != null) return text.trim()
+        val primitive = this[key] as? JsonPrimitive ?: continue
+        val text = primitive.contentOrNull?.trim()
+        if (!text.isNullOrEmpty()) return text
     }
     return ""
 }
