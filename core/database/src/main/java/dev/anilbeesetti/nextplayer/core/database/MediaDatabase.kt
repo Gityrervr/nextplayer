@@ -5,10 +5,12 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import dev.anilbeesetti.nextplayer.core.database.dao.HiddenVideoDao
+import dev.anilbeesetti.nextplayer.core.database.dao.LectureBookmarkDao
 import dev.anilbeesetti.nextplayer.core.database.dao.MediumStateDao
 import dev.anilbeesetti.nextplayer.core.database.dao.NetworkConnectionDao
 import dev.anilbeesetti.nextplayer.core.database.dao.PlaylistDao
 import dev.anilbeesetti.nextplayer.core.database.entities.HiddenVideoEntity
+import dev.anilbeesetti.nextplayer.core.database.entities.LectureBookmarkEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.MediumStateEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.NetworkConnectionEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.PlaylistEntity
@@ -21,8 +23,9 @@ import dev.anilbeesetti.nextplayer.core.database.entities.PlaylistItemEntity
         NetworkConnectionEntity::class,
         PlaylistEntity::class,
         PlaylistItemEntity::class,
+        LectureBookmarkEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 abstract class MediaDatabase : RoomDatabase() {
@@ -34,6 +37,8 @@ abstract class MediaDatabase : RoomDatabase() {
     abstract fun networkConnectionDao(): NetworkConnectionDao
 
     abstract fun playlistDao(): PlaylistDao
+
+    abstract fun lectureBookmarkDao(): LectureBookmarkDao
 
     companion object {
         const val DATABASE_NAME = "media_db"
@@ -417,6 +422,30 @@ abstract class MediaDatabase : RoomDatabase() {
                 db.execSQL(sql = "ALTER TABLE `media_state_new` RENAME TO `media_state`")
                 db.execSQL(
                     sql = "CREATE UNIQUE INDEX `index_media_state_uri` ON `media_state` (`uri`)",
+                )
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(
+            13,
+            14,
+        ) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    sql = """
+                    CREATE TABLE IF NOT EXISTS `lecture_bookmark` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `media_uri` TEXT NOT NULL,
+                        `position_ms` INTEGER NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `created_at` INTEGER NOT NULL
+                    )
+                    """,
+                )
+                db.execSQL(
+                    sql = "CREATE INDEX IF NOT EXISTS " +
+                        "`index_lecture_bookmark_media_uri_position_ms` " +
+                        "ON `lecture_bookmark` (`media_uri`, `position_ms`)",
                 )
             }
         }

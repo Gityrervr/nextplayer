@@ -3,18 +3,24 @@ package dev.anilbeesetti.nextplayer.feature.player
 import android.net.Uri
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.viewModelScope
+import dev.anilbeesetti.nextplayer.core.data.repository.LectureBookmarkRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.MediaRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.domain.GetSortedPlaylistUseCase
+import dev.anilbeesetti.nextplayer.core.model.LectureBookmark
 import dev.anilbeesetti.nextplayer.core.model.LoopMode
 import dev.anilbeesetti.nextplayer.core.model.PlayerPreferences
 import dev.anilbeesetti.nextplayer.core.model.Video
 import dev.anilbeesetti.nextplayer.core.model.VideoContentScale
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
 import dev.anilbeesetti.nextplayer.feature.player.model.DecoderServiceState
+import dev.anilbeesetti.nextplayer.feature.player.service.AbLoopState
+import dev.anilbeesetti.nextplayer.feature.player.service.SkipSilencePreset
+import dev.anilbeesetti.nextplayer.feature.player.service.withSkipSilencePreset
 import dev.anilbeesetti.nextplayer.feature.player.state.SubtitleOptionsEvent
 import dev.anilbeesetti.nextplayer.feature.player.state.VideoZoomEvent
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +34,7 @@ class PlayerViewModel(
     private val mediaRepository: MediaRepository,
     private val preferencesRepository: PreferencesRepository,
     private val getSortedPlaylistUseCase: GetSortedPlaylistUseCase,
+    private val lectureBookmarkRepository: LectureBookmarkRepository,
     @InjectedParam internal var output: Output,
 ) : MviViewModel<PlayerUiState, PlayerAction>() {
 
@@ -39,7 +46,12 @@ class PlayerViewModel(
         val setVideoDecoderMode: (DecoderMode) -> Unit,
         val setAudioDecoderMode: (DecoderMode) -> Unit,
         val tryDecoderFallback: () -> Unit,
+        val setAbRepeat: (aMs: Long?, bMs: Long?, clear: Boolean) -> Unit = { _, _, _ -> },
+        val stepFrame: (dir: Int) -> Unit = {},
+        val applySkipSilencePreset: (SkipSilencePreset) -> Unit = {},
     )
+
+    private var bookmarksJob: Job? = null
 
     private val stateInternal = MutableStateFlow(
         value = PlayerUiState(
@@ -93,6 +105,37 @@ class PlayerViewModel(
             is PlayerAction.OnSubtitleOptionEvent -> onSubtitleOptionEvent(action.event)
 
             is PlayerAction.UpdateSkipSilenceConfig -> updateSkipSilenceConfig(action)
+
+            is PlayerAction.UpdateCurrentMediaUri -> observeBookmarksForUri(action.uri)
+
+            is PlayerAction.AddBookmark -> addBookmark(
+                positionMs = action.positionMs,
+                label = action.label,
+            )
+
+            is PlayerAction.DeleteBookmark -> deleteBookmark(action.id)
+
+            is PlayerAction.SetAbRepeat -> output.setAbRepeat(
+                action.aMs,
+                action.bMs,
+                action.clear,
+            )
+
+            is PlayerAction.UpdateAbLoopState -> stateInternal.update {
+                it.copy(abLoopState = action.state)
+            }
+
+            is PlayerAction.StepFrame -> output.stepFrame(action.dir)
+
+            is PlayerAction.ApplySkipSilencePreset -> applySkipSilencePreset(action.preset)
+
+            is PlayerAction.ToggleTranscriptDrawer -> stateInternal.update {
+                it.copy(isTranscriptDrawerOpen = !it.isTranscriptDrawerOpen)
+            }
+
+            is PlayerAction.DismissTranscriptDrawer -> stateInternal.update {
+                it.copy(isTranscriptDrawerOpen = false)
+            }
         }
     }
 
@@ -210,6 +253,52 @@ class PlayerViewModel(
             }
         }
     }
+
+    private fun observeBookmarksForUri(uri: String?) {
+        if (stateInternal.value.currentMediaUri == uri && bookmarksJob != null) return
+        bookmarksJob?.cancel()
+        stateInternal.update {
+            it.copy(
+                currentMediaUri = uri,
+                bookmarks = if (uri == null) emptyList() else it.bookmarks,
+            )
+        }
+        if (uri.isNullOrBlank()) {
+            bookmarksJob = null
+            return
+        }
+        bookmarksJob = viewModelScope.launch {
+            lectureBookmarkRepository.observeBookmarks(mediaUri = uri).collect { list ->
+                stateInternal.update { it.copy(bookmarks = list) }
+            }
+        }
+    }
+
+    private fun addBookmark(positionMs: Long, label: String) {
+        val uri = stateInternal.value.currentMediaUri ?: return
+        viewModelScope.launch {
+            lectureBookmarkRepository.addBookmark(
+                mediaUri = uri,
+                positionMs = positionMs,
+                label = label,
+            )
+        }
+    }
+
+    private fun deleteBookmark(id: Long) {
+        viewModelScope.launch {
+            lectureBookmarkRepository.deleteBookmark(id = id)
+        }
+    }
+
+    private fun applySkipSilencePreset(preset: SkipSilencePreset) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences { prefs ->
+                prefs.withSkipSilencePreset(preset = preset)
+            }
+        }
+        output.applySkipSilencePreset(preset)
+    }
 }
 
 @Stable
@@ -217,6 +306,10 @@ data class PlayerUiState(
     val playerPreferences: PlayerPreferences = PlayerPreferences(),
     val playWhenReady: Boolean = true,
     val decoderServiceState: DecoderServiceState = DecoderServiceState(),
+    val currentMediaUri: String? = null,
+    val bookmarks: List<LectureBookmark> = emptyList(),
+    val abLoopState: AbLoopState = AbLoopState(),
+    val isTranscriptDrawerOpen: Boolean = false,
 )
 
 sealed interface PlayerAction {
@@ -243,4 +336,19 @@ sealed interface PlayerAction {
         val directSkipEnabled: Boolean? = null,
         val minGapForDirectSkipMs: Long? = null,
     ) : PlayerAction
+
+    data class UpdateCurrentMediaUri(val uri: String?) : PlayerAction
+    data class AddBookmark(val positionMs: Long, val label: String = "") : PlayerAction
+    data class DeleteBookmark(val id: Long) : PlayerAction
+    data class SetAbRepeat(
+        val aMs: Long? = null,
+        val bMs: Long? = null,
+        val clear: Boolean = false,
+    ) : PlayerAction
+
+    data class UpdateAbLoopState(val state: AbLoopState) : PlayerAction
+    data class StepFrame(val dir: Int) : PlayerAction
+    data class ApplySkipSilencePreset(val preset: SkipSilencePreset) : PlayerAction
+    data object ToggleTranscriptDrawer : PlayerAction
+    data object DismissTranscriptDrawer : PlayerAction
 }

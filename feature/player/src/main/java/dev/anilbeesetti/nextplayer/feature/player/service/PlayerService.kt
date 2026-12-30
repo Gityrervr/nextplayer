@@ -4,9 +4,12 @@ import android.app.PendingIntent
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
@@ -16,6 +19,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Player.DISCONTINUITY_REASON_AUTO_TRANSITION
 import androidx.media3.common.Player.DISCONTINUITY_REASON_REMOVE
@@ -23,14 +27,17 @@ import androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK
 import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.metadata.Chapter
 import androidx.media3.session.CommandButton
 import androidx.media3.session.CommandButton.ICON_UNDEFINED
 import androidx.media3.session.MediaSession
@@ -49,6 +56,7 @@ import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
 import dev.anilbeesetti.nextplayer.core.common.extensions.getFilenameFromUri
 import dev.anilbeesetti.nextplayer.core.common.extensions.getLocalSubtitles
 import dev.anilbeesetti.nextplayer.core.common.extensions.getPath
+import dev.anilbeesetti.nextplayer.core.data.repository.LectureBookmarkRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.MediaRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.media.network.NetworkUri
@@ -57,6 +65,7 @@ import dev.anilbeesetti.nextplayer.core.model.LoopMode
 import dev.anilbeesetti.nextplayer.core.model.PlayerPreferences
 import dev.anilbeesetti.nextplayer.core.model.Resume
 import dev.anilbeesetti.nextplayer.core.ui.R as coreUiR
+import dev.anilbeesetti.nextplayer.feature.player.BuildConfig
 import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity
 import dev.anilbeesetti.nextplayer.feature.player.R
 import dev.anilbeesetti.nextplayer.feature.player.extensions.addAdditionalSubtitleConfiguration
@@ -87,6 +96,9 @@ import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMillisecon
 import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleSpeed
 import io.github.anilbeesetti.nextlib.mediainfo.MediaInfoBuilder
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToLong
+import kotlin.math.sign
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -96,10 +108,24 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import org.koin.android.ext.android.getKoin
 import org.koin.android.ext.android.inject
 import org.koin.core.qualifier.named
 
@@ -138,8 +164,23 @@ class PlayerService : MediaSessionService() {
 
     private lateinit var decoderManager: DecoderManager
     private lateinit var silenceSkipController: SilenceSkipController
+    private lateinit var abRepeatController: AbRepeatController
     private lateinit var trackSelector: DefaultTrackSelector
     private val decoderRecoveryManager = DecoderRecoveryManager()
+
+    private val lectureBookmarkRepository: LectureBookmarkRepository?
+        get() = runCatching { getKoin().getOrNull<LectureBookmarkRepository>() }.getOrNull()
+
+    private var loopbackBridgeServer: LoopbackBridgeServer? = null
+    private var bridgeTickJob: Job? = null
+    private var silenceObserverJob: Job? = null
+    private val turboPreSpeedByClient = ConcurrentHashMap<String, Float>()
+
+    @Volatile
+    private var currentDisplayId: Int = Display.DEFAULT_DISPLAY
+
+    @Volatile
+    private var currentCueText: String? = null
 
     private val decoderAnalyticsListener = object : AnalyticsListener {
         override fun onEvents(player: Player, events: AnalyticsListener.Events) {
@@ -226,6 +267,7 @@ class PlayerService : MediaSessionService() {
                 mediaItem,
                 reason,
             )
+            currentCueText = null
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return
             restoreDecoderChoices(mediaItem = mediaItem)
             isMediaItemReady = false
@@ -244,6 +286,7 @@ class PlayerService : MediaSessionService() {
                     mediaSession?.player?.seekTo(it)
                 }
             }
+            broadcastBridgeEvent(event = "media")
         }
 
         override fun onPositionDiscontinuity(
@@ -256,6 +299,9 @@ class PlayerService : MediaSessionService() {
                 newPosition,
                 reason,
             )
+            if (reason == DISCONTINUITY_REASON_SEEK) {
+                broadcastBridgeEvent(event = "seek")
+            }
             val oldMediaItem = oldPosition.mediaItem ?: return
 
             when (reason) {
@@ -387,6 +433,21 @@ class PlayerService : MediaSessionService() {
             if (shouldResetTrackSelectionParameters) {
                 mediaSession?.player?.trackSelectionParameters = TrackSelectionParameters.DEFAULT
             }
+            if (playbackState == Player.STATE_ENDED) {
+                updateBridgeTickLoop(isPlaying = false)
+                broadcastBridgeEvent(event = "ended")
+            }
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            currentCueText = cueGroup.cues
+                .mapNotNull { it.text?.toString()?.trim()?.takeIf { value -> value.isNotEmpty() } }
+                .joinToString(separator = "\n")
+                .takeIf { it.isNotEmpty() }
+        }
+
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            broadcastBridgeEvent(event = "state")
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -451,6 +512,11 @@ class PlayerService : MediaSessionService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             super.onIsPlayingChanged(isPlaying)
+            if (isPlaying) {
+                (mediaSession?.player as? ExoPlayer)?.setSeekParameters(SeekParameters.DEFAULT)
+            }
+            updateBridgeTickLoop(isPlaying = isPlaying)
+            broadcastBridgeEvent(event = if (isPlaying) "play" else "pause")
             mediaSession?.run {
                 serviceScope.launch {
                     mediaRepository.updateMediumPosition(
@@ -658,17 +724,7 @@ class PlayerService : MediaSessionService() {
 
                 CustomCommands.SET_SKIP_SILENCE_ENABLED -> {
                     val enabled = args.getBoolean(CustomCommands.SKIP_SILENCE_ENABLED_KEY)
-                    mediaSession?.player?.playerSpecificSkipSilenceEnabled = enabled
-                    if (::silenceSkipController.isInitialized) {
-                        silenceSkipController.setEnabled(enabled)
-                    }
-                    mediaSession?.sessionExtras =
-                        Bundle(mediaSession?.sessionExtras ?: Bundle.EMPTY).apply {
-                            putBoolean(
-                                CustomCommands.SKIP_SILENCE_ENABLED_KEY,
-                                enabled,
-                            )
-                        }
+                    setSkipSilenceState(enabled = enabled)
                     return@future SessionResult(SessionResult.RESULT_SUCCESS)
                 }
 
@@ -714,6 +770,7 @@ class PlayerService : MediaSessionService() {
                         0,
                     )
                     setEnhancerTargetGain(gain = gain)
+                    broadcastBridgeEvent(event = "state")
                     return@future SessionResult(SessionResult.RESULT_SUCCESS)
                 }
 
@@ -831,6 +888,60 @@ class PlayerService : MediaSessionService() {
 
                 CustomCommands.STOP_PLAYER_SESSION -> {
                     savePositionAndStopSession()
+                    return@future SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+
+                CustomCommands.SET_AB_REPEAT -> {
+                    val clear = args.getBoolean(
+                        CustomCommands.AB_CLEAR_KEY,
+                        false,
+                    )
+                    val aMs = if (args.containsKey(CustomCommands.AB_A_MS_KEY)) {
+                        args.getLong(CustomCommands.AB_A_MS_KEY)
+                    } else {
+                        null
+                    }
+                    val bMs = if (args.containsKey(CustomCommands.AB_B_MS_KEY)) {
+                        args.getLong(CustomCommands.AB_B_MS_KEY)
+                    } else {
+                        null
+                    }
+                    if (::abRepeatController.isInitialized) {
+                        abRepeatController.setAb(
+                            aMs = aMs,
+                            bMs = bMs,
+                            clear = clear,
+                        )
+                    }
+                    return@future SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+
+                CustomCommands.STEP_FRAME -> {
+                    val dir = args.getInt(
+                        CustomCommands.FRAME_STEP_DIR_KEY,
+                        1,
+                    )
+                    stepFrame(dir = dir)
+                    return@future SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+
+                CustomCommands.APPLY_SKIP_SILENCE_PRESET -> {
+                    val rawPreset = args.getString(CustomCommands.SKIP_SILENCE_PRESET_KEY)
+                    val preset = SkipSilencePreset.fromWireName(rawPreset)
+                        ?: return@future SessionResult(SessionError.ERROR_BAD_VALUE)
+                    applySkipSilencePreset(
+                        preset = preset,
+                        enable = true,
+                    )
+                    return@future SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+
+                CustomCommands.REPORT_DISPLAY_ID -> {
+                    currentDisplayId = args.getInt(
+                        CustomCommands.DISPLAY_ID_KEY,
+                        Display.DEFAULT_DISPLAY,
+                    )
+                    broadcastBridgeEvent(event = "state")
                     return@future SessionResult(SessionResult.RESULT_SUCCESS)
                 }
             }
@@ -992,7 +1103,39 @@ class PlayerService : MediaSessionService() {
 
         decoderManager.attach(player = player)
         silenceSkipController.attach(exoPlayer = player)
+        abRepeatController = AbRepeatController(
+            onStateChanged = { abState ->
+                publishAbState(abState)
+                broadcastBridgeEvent(event = "ab")
+            },
+        ).also { it.attach(exoPlayer = player) }
         player.addAnalyticsListener(decoderAnalyticsListener)
+
+        val isDebuggable = BuildConfig.DEBUG ||
+            (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (isDebuggable && Build.FINGERPRINT != "robolectric") {
+            silenceObserverJob = serviceScope.launch {
+                SilenceVisualizerBus.status
+                    .map { it.isInSilence }
+                    .distinctUntilChanged()
+                    .collect {
+                        broadcastBridgeEvent(event = "silence")
+                    }
+            }
+            BridgeCommandBus.handler = { command ->
+                serviceScope.launch(Dispatchers.Main) {
+                    executeBridgeCommand(command)
+                }
+            }
+            loopbackBridgeServer = LoopbackBridgeServer(
+                scope = serviceScope,
+                onRpc = ::handleBridgeRpc,
+                onClientConnected = {
+                    withContext(Dispatchers.Main) { captureBridgeSnapshot() }
+                },
+                onClientDisconnected = ::handleBridgeClientDisconnected,
+            ).also { it.start() }
+        }
 
         try {
             mediaSession = MediaSession.Builder(
@@ -1075,6 +1218,17 @@ class PlayerService : MediaSessionService() {
 
     override fun onDestroy() {
         cancelPendingMediaItems()
+        BridgeCommandBus.handler = null
+        bridgeTickJob?.cancel()
+        bridgeTickJob = null
+        silenceObserverJob?.cancel()
+        silenceObserverJob = null
+        turboPreSpeedByClient.clear()
+        loopbackBridgeServer?.stop()
+        loopbackBridgeServer = null
+        if (::abRepeatController.isInitialized) {
+            abRepeatController.detach()
+        }
         super.onDestroy()
         artworkLoadJob?.cancel()
         loudnessEnhancer?.release()
@@ -1405,6 +1559,419 @@ class PlayerService : MediaSessionService() {
                 .build(),
         )
         .build()
+
+    private fun setSkipSilenceState(enabled: Boolean) {
+        mediaSession?.player?.playerSpecificSkipSilenceEnabled = enabled
+        if (::silenceSkipController.isInitialized) {
+            silenceSkipController.setEnabled(enabled)
+        }
+        mediaSession?.sessionExtras = Bundle(mediaSession?.sessionExtras ?: Bundle.EMPTY).apply {
+            putBoolean(
+                CustomCommands.SKIP_SILENCE_ENABLED_KEY,
+                enabled,
+            )
+        }
+        broadcastBridgeEvent(event = "silence")
+    }
+
+    private suspend fun applySkipSilencePreset(preset: SkipSilencePreset, enable: Boolean) {
+        preferencesRepository.updatePlayerPreferences { prefs ->
+            prefs.withSkipSilencePreset(preset = preset)
+        }
+        setSkipSilenceState(enabled = enable)
+    }
+
+    private fun publishAbState(abState: AbLoopState) {
+        val session = mediaSession ?: return
+        session.sessionExtras = Bundle(session.sessionExtras).apply {
+            if (abState.aMs != null) {
+                putLong(
+                    CustomCommands.AB_A_MS_KEY,
+                    abState.aMs,
+                )
+            } else {
+                remove(CustomCommands.AB_A_MS_KEY)
+            }
+            if (abState.bMs != null) {
+                putLong(
+                    CustomCommands.AB_B_MS_KEY,
+                    abState.bMs,
+                )
+            } else {
+                remove(CustomCommands.AB_B_MS_KEY)
+            }
+        }
+    }
+
+    private fun applyRegularPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(
+            minimumValue = 0.25f,
+            maximumValue = 8.0f,
+        )
+        if (::silenceSkipController.isInitialized) {
+            silenceSkipController.setRegularSpeedFromUser(clamped)
+        } else {
+            mediaSession?.player?.setPlaybackSpeed(clamped)
+        }
+    }
+
+    private fun setBridgeLoudnessGain(gainMb: Int) {
+        val clamped = gainMb.coerceIn(
+            minimumValue = 0,
+            maximumValue = 2000,
+        )
+        if (loudnessEnhancer == null) {
+            val audioSessionId = (mediaSession?.player as? ExoPlayer)?.audioSessionId
+                ?: C.AUDIO_SESSION_ID_UNSET
+            if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                loudnessEnhancer = runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull()
+            }
+        }
+        setEnhancerTargetGain(gain = clamped)
+        broadcastBridgeEvent(event = "state")
+    }
+
+    private fun stepFrame(dir: Int) {
+        val exoPlayer = mediaSession?.player as? ExoPlayer ?: return
+        val stepSign = dir.sign.takeIf { it != 0 } ?: 1
+        if (exoPlayer.isPlaying) {
+            exoPlayer.pause()
+        }
+        val frameRate = exoPlayer.videoFormat?.frameRate?.takeIf { it > 0f } ?: 30f
+        val frameDurationMs = (1000.0 / frameRate).roundToLong().coerceIn(
+            minimumValue = 16L,
+            maximumValue = 100L,
+        )
+        val duration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+        val rawTarget = exoPlayer.currentPosition + (stepSign * frameDurationMs)
+        val targetMs = if (duration != null) {
+            rawTarget.coerceIn(
+                minimumValue = 0L,
+                maximumValue = duration,
+            )
+        } else {
+            rawTarget.coerceAtLeast(0L)
+        }
+        exoPlayer.setSeekParameters(SeekParameters.EXACT)
+        exoPlayer.seekTo(targetMs)
+        broadcastBridgeEvent(event = "seek")
+    }
+
+    private fun updateBridgeTickLoop(isPlaying: Boolean) {
+        bridgeTickJob?.cancel()
+        bridgeTickJob = null
+        if (!isPlaying || loopbackBridgeServer == null) return
+        bridgeTickJob = serviceScope.launch(Dispatchers.Main) {
+            while (isActive) {
+                delay(BRIDGE_TICK_INTERVAL_MS)
+                val player = mediaSession?.player
+                if (player == null || !player.isPlaying) break
+                if (loopbackBridgeServer?.hasClients == true) {
+                    broadcastBridgeEvent(event = "tick")
+                }
+            }
+        }
+    }
+
+    private fun broadcastBridgeEvent(event: String) {
+        val server = loopbackBridgeServer ?: return
+        if (!server.hasClients) return
+        server.broadcast(
+            event = event,
+            snapshot = captureBridgeSnapshot(),
+        )
+    }
+
+    private fun captureBridgeSnapshot(): BridgeStateSnapshot {
+        val player = mediaSession?.player
+        val currentItem = player?.currentMediaItem
+        val dur = player?.duration?.takeIf { it != C.TIME_UNSET && it >= 0L } ?: 0L
+        val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val abState = if (::abRepeatController.isInitialized) {
+            abRepeatController.state.value
+        } else {
+            AbLoopState()
+        }
+        val skipEnabled = if (::silenceSkipController.isInitialized) {
+            silenceSkipController.isSkipSilenceEnabled
+        } else {
+            player?.playerSpecificSkipSilenceEnabled ?: false
+        }
+        return BridgeStateSnapshot(
+            playing = player?.isPlaying == true,
+            uri = currentItem?.localConfiguration?.uri?.toString() ?: currentItem?.mediaId,
+            title = currentItem?.mediaMetadata?.title?.toString(),
+            posMs = pos,
+            durMs = dur,
+            speed = player?.playbackParameters?.speed ?: 1.0f,
+            skipSilence = skipEnabled,
+            inSilence = SilenceVisualizerBus.status.value.isInSilence,
+            loudnessMb = currentVolumeGain,
+            ab = BridgeAbPayload(
+                aMs = abState.aMs,
+                bMs = abState.bMs,
+                active = abState.active,
+            ),
+            chapter = player?.let(::currentChapterTitle),
+            cue = currentCueText,
+            displayId = currentDisplayId,
+        )
+    }
+
+    private fun currentChapterTitle(player: Player): String? {
+        val durationMs = player.duration
+        if (durationMs <= 0L || durationMs == C.TIME_UNSET) return null
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        val periodOffsetMs = if (player.currentTimeline.isEmpty) {
+            0L
+        } else {
+            player.currentTimeline.getPeriod(
+                player.currentPeriodIndex,
+                Timeline.Period(),
+            ).positionInWindowMs
+        }
+        val chapters = player.currentTracks.groups.flatMap { group ->
+            (0 until group.length).flatMap { idx ->
+                group.getTrackFormat(idx)
+                    .metadata?.getEntriesOfType(Chapter::class.java).orEmpty()
+            }
+        }.filter { !it.isHidden && it.startTimeMs >= 0L }
+            .sortedBy { it.startTimeMs + periodOffsetMs }
+        return chapters.lastOrNull { it.startTimeMs + periodOffsetMs <= positionMs }
+            ?.title
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun handleBridgeClientDisconnected(clientId: String) {
+        val savedSpeed = turboPreSpeedByClient.remove(clientId) ?: return
+        if (turboPreSpeedByClient.isNotEmpty()) return
+        withContext(Dispatchers.Main) {
+            applyRegularPlaybackSpeed(savedSpeed)
+            broadcastBridgeEvent(event = "state")
+        }
+    }
+
+    private suspend fun handleBridgeRpc(clientId: String, request: JsonObject): JsonObject {
+        val cmd = request["cmd"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
+        val reqId = request["id"]?.jsonPrimitive?.contentOrNull
+        if (cmd.isNullOrEmpty()) {
+            return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = null,
+                error = "missing_cmd",
+            )
+        }
+        return withContext(Dispatchers.Main) {
+            runCatching {
+                when (cmd) {
+                    "ping", "get_state" -> Unit
+
+                    "turbo" -> {
+                        val on = request["on"]?.jsonPrimitive?.booleanOrNull ?: true
+                        val targetSpeed = request["val"]?.jsonPrimitive?.floatOrNull
+                            ?: request["speed"]?.jsonPrimitive?.floatOrNull
+                            ?: 2.0f
+                        handleTurboRpc(
+                            clientId = clientId,
+                            on = on,
+                            turboSpeed = targetSpeed,
+                        )
+                    }
+
+                    else -> {
+                        val command = BridgeCommand(
+                            cmd = cmd,
+                            ms = request["ms"]?.jsonPrimitive?.longOrNull,
+                            deltaMs = request["deltaMs"]?.jsonPrimitive?.longOrNull
+                                ?: request["delta_ms"]?.jsonPrimitive?.longOrNull,
+                            dir = request["dir"]?.jsonPrimitive?.intOrNull,
+                            speed = request["val"]?.jsonPrimitive?.floatOrNull
+                                ?: request["speed"]?.jsonPrimitive?.floatOrNull,
+                            on = request["on"]?.jsonPrimitive?.booleanOrNull,
+                            preset = request["preset"]?.jsonPrimitive?.contentOrNull,
+                            aMs = request["aMs"]?.jsonPrimitive?.longOrNull
+                                ?: request["a_ms"]?.jsonPrimitive?.longOrNull,
+                            bMs = request["bMs"]?.jsonPrimitive?.longOrNull
+                                ?: request["b_ms"]?.jsonPrimitive?.longOrNull,
+                            clear = request["clear"]?.jsonPrimitive?.booleanOrNull == true,
+                            mb = request["mb"]?.jsonPrimitive?.intOrNull,
+                            label = request["label"]?.jsonPrimitive?.contentOrNull,
+                            uri = request["uri"]?.jsonPrimitive?.contentOrNull,
+                            posMs = request["posMs"]?.jsonPrimitive?.longOrNull
+                                ?: request["pos_ms"]?.jsonPrimitive?.longOrNull,
+                            displayId = request["displayId"]?.jsonPrimitive?.intOrNull
+                                ?: request["display_id"]?.jsonPrimitive?.intOrNull,
+                        )
+                        executeBridgeCommand(command)
+                    }
+                }
+                buildBridgeResponse(
+                    ok = true,
+                    id = reqId,
+                    cmd = cmd,
+                    error = null,
+                )
+            }.getOrElse { err ->
+                buildBridgeResponse(
+                    ok = false,
+                    id = reqId,
+                    cmd = cmd,
+                    error = err.message ?: "rpc_error",
+                )
+            }
+        }
+    }
+
+    private fun handleTurboRpc(clientId: String, on: Boolean, turboSpeed: Float) {
+        val player = mediaSession?.player ?: return
+        if (on) {
+            if (!turboPreSpeedByClient.containsKey(clientId)) {
+                val baseSpeed = if (::silenceSkipController.isInitialized) {
+                    silenceSkipController.getRegularSpeed()
+                } else {
+                    player.playbackParameters.speed
+                }
+                turboPreSpeedByClient[clientId] = baseSpeed
+            }
+            applyRegularPlaybackSpeed(turboSpeed)
+        } else {
+            val saved = turboPreSpeedByClient.remove(clientId)
+            if (saved != null && turboPreSpeedByClient.isEmpty()) {
+                applyRegularPlaybackSpeed(saved)
+            }
+        }
+        broadcastBridgeEvent(event = "state")
+    }
+
+    private suspend fun executeBridgeCommand(command: BridgeCommand) {
+        val player = mediaSession?.player
+        when (command.cmd) {
+            "play" -> player?.play()
+
+            "pause" -> player?.pause()
+
+            "toggle" -> {
+                if (player != null) {
+                    if (player.isPlaying) player.pause() else player.play()
+                }
+            }
+
+            "seek_abs" -> {
+                val ms = command.ms ?: return
+                val duration = player?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+                val target = ms.coerceAtLeast(0L).let { v ->
+                    duration?.let { v.coerceAtMost(it) } ?: v
+                }
+                player?.seekTo(target)
+            }
+
+            "seek_rel" -> {
+                val delta = command.deltaMs ?: return
+                val current = player?.currentPosition ?: return
+                val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                val target = (current + delta).coerceAtLeast(0L).let { v ->
+                    duration?.let { v.coerceAtMost(it) } ?: v
+                }
+                player.seekTo(target)
+            }
+
+            "frame_step" -> stepFrame(dir = command.dir ?: 1)
+
+            "set_speed" -> {
+                val speed = command.speed ?: return
+                applyRegularPlaybackSpeed(speed)
+                broadcastBridgeEvent(event = "state")
+            }
+
+            "turbo" -> {
+                handleTurboRpc(
+                    clientId = "broadcast",
+                    on = command.on ?: true,
+                    turboSpeed = command.speed ?: 2.0f,
+                )
+            }
+
+            "set_skip_silence" -> {
+                val enabled = command.on ?: true
+                val preset = SkipSilencePreset.fromWireName(command.preset)
+                if (preset != null) {
+                    applySkipSilencePreset(
+                        preset = preset,
+                        enable = enabled,
+                    )
+                } else {
+                    setSkipSilenceState(enabled = enabled)
+                }
+            }
+
+            "set_ab" -> {
+                if (::abRepeatController.isInitialized) {
+                    abRepeatController.setAb(
+                        aMs = command.aMs,
+                        bMs = command.bMs,
+                        clear = command.clear,
+                    )
+                }
+            }
+
+            "set_loudness" -> {
+                val mb = command.mb ?: return
+                setBridgeLoudnessGain(gainMb = mb)
+            }
+
+            "add_bookmark" -> {
+                val mediaUri = player?.currentMediaItem?.mediaId ?: return
+                val posMs = command.posMs ?: player.currentPosition.coerceAtLeast(0L)
+                val label = command.label.orEmpty()
+                lectureBookmarkRepository?.addBookmark(
+                    mediaUri = mediaUri,
+                    positionMs = posMs,
+                    label = label,
+                )
+                broadcastBridgeEvent(event = "bookmark")
+            }
+
+            "open_uri" -> {
+                val rawUri = command.uri?.takeIf { it.isNotBlank() } ?: return
+                launchPlayerUriOnDisplay(
+                    uri = rawUri.toUri(),
+                    positionMs = command.posMs,
+                    displayId = command.displayId,
+                )
+            }
+        }
+    }
+
+    private fun buildBridgeResponse(
+        ok: Boolean,
+        id: String?,
+        cmd: String?,
+        error: String?,
+    ): JsonObject = buildJsonObject {
+        put(
+            "ok",
+            JsonPrimitive(ok),
+        )
+        if (id != null) {
+            put(
+                "id",
+                JsonPrimitive(id),
+            )
+        }
+        if (cmd != null) {
+            put(
+                "cmd",
+                JsonPrimitive(cmd),
+            )
+        }
+        if (error != null) {
+            put(
+                "error",
+                JsonPrimitive(error),
+            )
+        }
+    }
 }
 
 internal val PlaybackException.isDecoderFailure: Boolean
@@ -1428,6 +1995,7 @@ private val DecoderTrackType.mediaTrackType: Int
 
 private const val DECODER_LOG_TAG = "Decoder"
 private const val MAX_SESSION_ARTWORK_SIZE = 500
+private const val BRIDGE_TICK_INTERVAL_MS = 500L
 
 @get:UnstableApi
 @set:UnstableApi

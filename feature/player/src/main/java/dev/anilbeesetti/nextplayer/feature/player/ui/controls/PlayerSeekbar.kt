@@ -45,8 +45,15 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.metadata.Chapter
+import dev.anilbeesetti.nextplayer.core.model.LectureBookmark
 import dev.anilbeesetti.nextplayer.feature.player.LocalUseMaterialYouControls
+import dev.anilbeesetti.nextplayer.feature.player.service.AbLoopState
 import dev.anilbeesetti.nextplayer.feature.player.state.currentChapterIndex
+import dev.anilbeesetti.nextplayer.feature.player.ui.LocalAbLoopState
+import dev.anilbeesetti.nextplayer.feature.player.ui.LocalLectureBookmarks
+
+private val BOOKMARK_TICK_COLOR = Color(0xFFFFD54F)
+private val AB_LOOP_RANGE_COLOR = Color(0xFF26C6DA)
 
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -84,6 +91,8 @@ internal fun PlayerSeekbar(
         }
     }
     val useMaterialYouControls = LocalUseMaterialYouControls.current
+    val bookmarks = LocalLectureBookmarks.current
+    val abLoopState = LocalAbLoopState.current
     DisposableEffect(key1 = useMaterialYouControls) {
         // Controls can disappear or change style before a pointer/key release reaches the slider.
         onDispose { onValueChangeFinished() }
@@ -101,6 +110,8 @@ internal fun PlayerSeekbar(
                 modifier = focusModifier,
                 isFocused = isFocused,
                 chapters = chapters,
+                bookmarks = bookmarks,
+                abLoopState = abLoopState,
                 value = position,
                 valueRange = 0f..(duration.takeIf { it > 0 } ?: 0f),
                 onValueChange = onValueChange,
@@ -111,6 +122,8 @@ internal fun PlayerSeekbar(
                 modifier = focusModifier,
                 isFocused = isFocused,
                 chapters = chapters,
+                bookmarks = bookmarks,
+                abLoopState = abLoopState,
                 value = position,
                 valueRange = 0f..(duration.takeIf { it > 0 } ?: 0f),
                 onValueChange = onValueChange,
@@ -131,6 +144,8 @@ private fun MaterialYouSlider(
     onValueChangeFinished: () -> Unit,
     isFocused: Boolean = false,
     chapters: List<Chapter> = emptyList(),
+    bookmarks: List<LectureBookmark> = emptyList(),
+    abLoopState: AbLoopState = AbLoopState(),
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val interactionSource = remember { MutableInteractionSource() }
@@ -236,6 +251,12 @@ private fun MaterialYouSlider(
                         endCornerRadius = insideCornerRadius,
                     )
                 }
+
+                drawLectureMarkers(
+                    durationMs = max,
+                    bookmarks = bookmarks,
+                    abLoopState = abLoopState,
+                )
             }
         },
         thumb = {
@@ -310,6 +331,8 @@ private fun SimpleSlider(
     onValueChangeFinished: () -> Unit,
     isFocused: Boolean = false,
     chapters: List<Chapter> = emptyList(),
+    bookmarks: List<LectureBookmark> = emptyList(),
+    abLoopState: AbLoopState = AbLoopState(),
 ) {
     val thumbSize by animateDpAsState(
         targetValue = if (isFocused) 22.dp else 16.dp,
@@ -363,9 +386,112 @@ private fun SimpleSlider(
                             .background(MaterialTheme.colorScheme.primary),
                     )
                 }
+                if (bookmarks.isNotEmpty() || abLoopState.aMs != null) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp),
+                    ) {
+                        drawLectureMarkers(
+                            durationMs = valueRange.endInclusive,
+                            bookmarks = bookmarks,
+                            abLoopState = abLoopState,
+                        )
+                    }
+                }
             }
         },
     )
+}
+
+private fun DrawScope.drawLectureMarkers(
+    durationMs: Float,
+    bookmarks: List<LectureBookmark>,
+    abLoopState: AbLoopState,
+) {
+    if (durationMs <= 0f) return
+    val aMs = abLoopState.aMs
+    val bMs = abLoopState.bMs
+    val markerWidth = 2.dp.toPx()
+
+    if (aMs != null && bMs != null && bMs > aMs) {
+        val startX = (size.width * (aMs / durationMs)).coerceIn(
+            0f,
+            size.width,
+        )
+        val endX = (size.width * (bMs / durationMs)).coerceIn(
+            startX,
+            size.width,
+        )
+        drawRect(
+            color = AB_LOOP_RANGE_COLOR.copy(alpha = 0.45f),
+            topLeft = Offset(
+                x = startX,
+                y = 0f,
+            ),
+            size = Size(
+                width = (endX - startX).coerceAtLeast(markerWidth),
+                height = size.height,
+            ),
+        )
+    }
+
+    if (aMs != null) {
+        val xA = (size.width * (aMs / durationMs)).coerceIn(
+            0f,
+            (size.width - markerWidth).coerceAtLeast(0f),
+        )
+        drawRect(
+            color = AB_LOOP_RANGE_COLOR,
+            topLeft = Offset(
+                x = xA,
+                y = 0f,
+            ),
+            size = Size(
+                width = markerWidth,
+                height = size.height,
+            ),
+        )
+    }
+
+    if (bMs != null) {
+        val xB = (size.width * (bMs / durationMs)).coerceIn(
+            0f,
+            (size.width - markerWidth).coerceAtLeast(0f),
+        )
+        drawRect(
+            color = AB_LOOP_RANGE_COLOR,
+            topLeft = Offset(
+                x = xB,
+                y = 0f,
+            ),
+            size = Size(
+                width = markerWidth,
+                height = size.height,
+            ),
+        )
+    }
+
+    val tickWidth = 2.5.dp.toPx()
+    bookmarks.forEach { bookmark ->
+        if (bookmark.positionMs in 0L..durationMs.toLong()) {
+            val x = (size.width * (bookmark.positionMs / durationMs)).coerceIn(
+                0f,
+                (size.width - tickWidth).coerceAtLeast(0f),
+            )
+            drawRect(
+                color = BOOKMARK_TICK_COLOR,
+                topLeft = Offset(
+                    x = x,
+                    y = 0f,
+                ),
+                size = Size(
+                    width = tickWidth,
+                    height = size.height,
+                ),
+            )
+        }
+    }
 }
 
 @OptIn(UnstableApi::class)

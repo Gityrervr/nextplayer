@@ -1,19 +1,84 @@
 package dev.anilbeesetti.nextplayer.feature.player.service
 
+import android.app.ActivityOptions
 import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import androidx.media3.common.BundleListRetriever
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionResult
+import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity
+import dev.anilbeesetti.nextplayer.feature.player.utils.PlayerApi
 import kotlinx.coroutines.guava.await
 
 internal const val ACTION_RETAIN_PLAYBACK_GRANTS =
     "dev.anilbeesetti.nextplayer.RETAIN_PLAYBACK_GRANTS"
+internal const val EXTRA_VD_HANDOFF_DONE =
+    "dev.anilbeesetti.nextplayer.EXTRA_VD_HANDOFF_DONE"
+
+internal fun Context.findActiveVirtualDisplayId(): Int? {
+    val displayManager = getSystemService(DisplayManager::class.java) ?: return null
+    val externalDisplays = displayManager.displays.filter {
+        it.displayId != Display.DEFAULT_DISPLAY
+    }
+    if (externalDisplays.isEmpty()) return null
+    val scrcpyDisplay = externalDisplays.firstOrNull { display ->
+        display.name.contains(
+            other = "scrcpy",
+            ignoreCase = true,
+        )
+    }
+    val targetDisplay = scrcpyDisplay
+        ?: externalDisplays.firstOrNull { it.state == Display.STATE_ON }
+    return targetDisplay?.displayId
+}
+
+internal fun Context.launchPlayerUriOnDisplay(
+    uri: Uri,
+    positionMs: Long? = null,
+    displayId: Int? = null,
+) {
+    val launchIntent = Intent(
+        this,
+        PlayerActivity::class.java,
+    ).apply {
+        action = Intent.ACTION_VIEW
+        data = uri
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (displayId != null && displayId != Display.DEFAULT_DISPLAY) {
+            addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        }
+        putExtra(
+            EXTRA_VD_HANDOFF_DONE,
+            true,
+        )
+        if (positionMs != null && positionMs >= 0L) {
+            putExtra(
+                PlayerApi.API_POSITION,
+                positionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            )
+        }
+    }
+    if (displayId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val options = ActivityOptions.makeBasic()
+            .setLaunchDisplayId(displayId)
+            .toBundle()
+        startActivity(
+            launchIntent,
+            options,
+        )
+    } else {
+        startActivity(launchIntent)
+    }
+}
 
 /** Give the service its own read grants before the launch activity releases its grants. */
 internal fun Context.retainPlaybackUriPermissions(launchIntent: Intent, items: List<MediaItem>) {

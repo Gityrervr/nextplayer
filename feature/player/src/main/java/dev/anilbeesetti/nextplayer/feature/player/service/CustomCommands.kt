@@ -30,6 +30,10 @@ enum class CustomCommands(val customAction: String) {
     SET_VIDEO_DECODER_MODE(customAction = "SET_VIDEO_DECODER_MODE"),
     SET_AUDIO_DECODER_MODE(customAction = "SET_AUDIO_DECODER_MODE"),
     TRY_DECODER_FALLBACK(customAction = "TRY_DECODER_FALLBACK"),
+    SET_AB_REPEAT(customAction = "SET_AB_REPEAT"),
+    STEP_FRAME(customAction = "STEP_FRAME"),
+    APPLY_SKIP_SILENCE_PRESET(customAction = "APPLY_SKIP_SILENCE_PRESET"),
+    REPORT_DISPLAY_ID(customAction = "REPORT_DISPLAY_ID"),
     ;
 
     val sessionCommand = SessionCommand(
@@ -63,6 +67,12 @@ enum class CustomCommands(val customAction: String) {
         const val DECODER_RECOVERY_STATUS_KEY = "decoder_recovery_status"
         const val DECODER_RECOVERY_TRACK_TYPE_KEY = "decoder_recovery_track_type"
         const val UNSUPPORTED_DECODER_MODE_KEY = "unsupported_decoder_mode"
+        const val AB_A_MS_KEY = "ab_a_ms"
+        const val AB_B_MS_KEY = "ab_b_ms"
+        const val AB_CLEAR_KEY = "ab_clear"
+        const val FRAME_STEP_DIR_KEY = "frame_step_dir"
+        const val SKIP_SILENCE_PRESET_KEY = "skip_silence_preset"
+        const val DISPLAY_ID_KEY = "display_id"
     }
 }
 
@@ -277,4 +287,95 @@ suspend fun MediaController.tryDecoderFallback(): Boolean {
 internal fun Bundle.decoderMode(key: String): DecoderMode? {
     val value = getString(key) ?: return null
     return DecoderMode.entries.find { it.name == value }
+}
+
+fun MediaController.setAbRepeat(
+    aMs: Long? = null,
+    bMs: Long? = null,
+    clear: Boolean = false,
+) {
+    val args = Bundle().apply {
+        if (aMs != null) {
+            putLong(
+                CustomCommands.AB_A_MS_KEY,
+                aMs,
+            )
+        }
+        if (bMs != null) {
+            putLong(
+                CustomCommands.AB_B_MS_KEY,
+                bMs,
+            )
+        }
+        putBoolean(
+            CustomCommands.AB_CLEAR_KEY,
+            clear,
+        )
+    }
+    sendCustomCommand(
+        CustomCommands.SET_AB_REPEAT.sessionCommand,
+        args,
+    )
+}
+
+fun MediaController.stepFrame(dir: Int) {
+    val args = Bundle().apply {
+        putInt(
+            CustomCommands.FRAME_STEP_DIR_KEY,
+            dir,
+        )
+    }
+    sendCustomCommand(
+        CustomCommands.STEP_FRAME.sessionCommand,
+        args,
+    )
+}
+
+fun MediaController.applySkipSilencePreset(preset: SkipSilencePreset) {
+    val args = Bundle().apply {
+        putString(
+            CustomCommands.SKIP_SILENCE_PRESET_KEY,
+            preset.wireName,
+        )
+    }
+    sendCustomCommand(
+        CustomCommands.APPLY_SKIP_SILENCE_PRESET.sessionCommand,
+        args,
+    )
+}
+
+fun MediaController.reportDisplayId(displayId: Int) {
+    val args = Bundle().apply {
+        putInt(
+            CustomCommands.DISPLAY_ID_KEY,
+            displayId,
+        )
+    }
+    sendCustomCommand(
+        CustomCommands.REPORT_DISPLAY_ID.sessionCommand,
+        args,
+    )
+}
+
+internal fun Bundle.abLoopState(): AbLoopState {
+    val aMs = if (containsKey(CustomCommands.AB_A_MS_KEY)) {
+        getLong(
+            CustomCommands.AB_A_MS_KEY,
+            -1L,
+        ).takeIf { it >= 0L }
+    } else {
+        null
+    }
+    val bMs = if (containsKey(CustomCommands.AB_B_MS_KEY)) {
+        getLong(
+            CustomCommands.AB_B_MS_KEY,
+            -1L,
+        ).takeIf { it >= 0L }
+    } else {
+        null
+    }
+    return AbLoopState(
+        aMs = aMs,
+        bMs = bMs,
+    )
 }

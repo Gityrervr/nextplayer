@@ -571,4 +571,25 @@
         <item quantity="one">%1$d day</item>
         <item quantity="other">%1$d days</item>
     </plurals>
+    <string name="study_strip_seek_back_5s">-5s</string>
+    <string name="study_strip_seek_fwd_5s">+5s</string>
+    <string name="study_strip_frame_prev">-1F</string>
+    <string name="study_strip_frame_next">+1F</string>
+    <string name="study_strip_ab_set_a">A-B</string>
+    <string name="study_strip_ab_set_b">A…</string>
+    <string name="study_strip_ab_active">A-B ON</string>
+    <string name="study_strip_add_bookmark">+BM</string>
+    <string name="study_strip_bookmark_added">Bookmark saved at %1$s</string>
+    <string name="study_strip_preset_math_proof">Math Proof</string>
+    <string name="study_strip_preset_fast_revision">Fast Revision</string>
+    <string name="study_strip_transcript">Transcript</string>
+    <string name="transcript_drawer_title">Transcript</string>
+    <string name="transcript_tab_subtitles">Subtitles</string>
+    <string name="transcript_tab_bookmarks">Bookmarks</string>
+    <string name="transcript_search_hint">Search transcript…</string>
+    <string name="transcript_auto_scroll">Auto</string>
+    <string name="transcript_empty">No subtitle cues loaded yet</string>
+    <string name="bookmarks_empty">No lecture bookmarks yet</string>
+    <string name="bookmark_default_label">Bookmark %1$s</string>
+    <string name="delete_bookmark">Delete bookmark</string>
 </resources>

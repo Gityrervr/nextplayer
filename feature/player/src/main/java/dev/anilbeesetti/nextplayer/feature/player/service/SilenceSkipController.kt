@@ -68,12 +68,11 @@ object SilenceVisualizerBus {
 
     fun pushSample(loudness: Float, effectiveSpeed: Float, sampleState: SilenceSampleState) {
         val current = _status.value
-        val updatedHistory = (
-            current.history + LoudnessHistorySample(
-                loudness = loudness,
-                state = sampleState,
-            )
-            ).takeLast(MAX_HISTORY_SAMPLES)
+        val sample = LoudnessHistorySample(
+            loudness = loudness,
+            state = sampleState,
+        )
+        val updatedHistory = (current.history + sample).takeLast(MAX_HISTORY_SAMPLES)
         _status.value = SilenceLiveStatus(
             currentLoudness = loudness,
             effectiveSpeed = effectiveSpeed,
@@ -356,6 +355,7 @@ class SilenceSkipController(
                 var targetSpeed = baseRegularSpeed
 
                 if (gapRange != null) {
+                    exoPlayer.skipSilenceEnabled = false
                     val gapStartMs = gapRange.first.toLong() * BUCKET_DURATION_MS
                     val gapEndMs = gapRange.second.toLong() * BUCKET_DURATION_MS
                     val gapDurationMs = gapEndMs - gapStartMs

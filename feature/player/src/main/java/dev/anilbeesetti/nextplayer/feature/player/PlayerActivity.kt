@@ -1,13 +1,17 @@
 package dev.anilbeesetti.nextplayer.feature.player
 
 import android.annotation.SuppressLint
+import android.app.ActivityOptions
 import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.Display
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -41,14 +45,21 @@ import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
 import dev.anilbeesetti.nextplayer.feature.player.extensions.OpenDocumentAtInitialUri
 import dev.anilbeesetti.nextplayer.feature.player.extensions.uriToSubtitleConfiguration
 import dev.anilbeesetti.nextplayer.feature.player.service.CustomCommands
+import dev.anilbeesetti.nextplayer.feature.player.service.EXTRA_VD_HANDOFF_DONE
 import dev.anilbeesetti.nextplayer.feature.player.service.PlayerService
+import dev.anilbeesetti.nextplayer.feature.player.service.abLoopState
 import dev.anilbeesetti.nextplayer.feature.player.service.addAudioTrack
 import dev.anilbeesetti.nextplayer.feature.player.service.addSubtitleTrack
+import dev.anilbeesetti.nextplayer.feature.player.service.applySkipSilencePreset
 import dev.anilbeesetti.nextplayer.feature.player.service.decoderServiceState
+import dev.anilbeesetti.nextplayer.feature.player.service.findActiveVirtualDisplayId
+import dev.anilbeesetti.nextplayer.feature.player.service.reportDisplayId
 import dev.anilbeesetti.nextplayer.feature.player.service.retainPlaybackUriPermissions
+import dev.anilbeesetti.nextplayer.feature.player.service.setAbRepeat
 import dev.anilbeesetti.nextplayer.feature.player.service.setAudioDecoderMode
 import dev.anilbeesetti.nextplayer.feature.player.service.setVideoDecoderMode
 import dev.anilbeesetti.nextplayer.feature.player.service.startBackgroundPlayback
+import dev.anilbeesetti.nextplayer.feature.player.service.stepFrame
 import dev.anilbeesetti.nextplayer.feature.player.service.stopPlayerSession
 import dev.anilbeesetti.nextplayer.feature.player.service.tryDecoderFallback
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberMediaController
@@ -111,6 +122,7 @@ class PlayerActivity : ComponentActivity() {
     private val playbackStateListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             intent.data = mediaItem?.localConfiguration?.uri
+            viewModel.onAction(PlayerAction.UpdateCurrentMediaUri(mediaItem?.mediaId))
             isPlaybackFinished = false
             playbackFailed = false
         }
@@ -185,6 +197,11 @@ class PlayerActivity : ComponentActivity() {
             finish()
             return
         }
+        val handedOff = maybeHandoffContentUriToVirtualDisplay(
+            launchIntent = intent,
+            request = request,
+        )
+        if (handedOff) return
         isIntentNew = savedInstanceState?.getBoolean(
             "isIntentNew",
             true,
@@ -221,6 +238,9 @@ class PlayerActivity : ComponentActivity() {
                     viewModel.onAction(
                         PlayerAction.UpdateDecoderServiceState(extras.decoderServiceState()),
                     )
+                    viewModel.onAction(
+                        PlayerAction.UpdateAbLoopState(extras.abLoopState()),
+                    )
                 },
             )
             LaunchedEffect(key1 = player) {
@@ -231,6 +251,13 @@ class PlayerActivity : ComponentActivity() {
                         player.sessionExtras.decoderServiceState(),
                     ),
                 )
+                viewModel.onAction(
+                    PlayerAction.UpdateAbLoopState(player.sessionExtras.abLoopState()),
+                )
+                viewModel.onAction(
+                    PlayerAction.UpdateCurrentMediaUri(player.currentMediaItem?.mediaId),
+                )
+                player.reportDisplayId(currentActivityDisplayId())
                 if (!playerApi.launchInBackground) player.addListener(playbackStateListener)
                 updateKeepScreenOnFlag()
                 startPlayback()
@@ -301,6 +328,17 @@ class PlayerActivity : ComponentActivity() {
             lifecycleScope.launch { mediaController?.setAudioDecoderMode(mode = mode) }
         },
         tryDecoderFallback = { lifecycleScope.launch { mediaController?.tryDecoderFallback() } },
+        setAbRepeat = { aMs, bMs, clear ->
+            mediaController?.setAbRepeat(
+                aMs = aMs,
+                bMs = bMs,
+                clear = clear,
+            )
+        },
+        stepFrame = { dir -> mediaController?.stepFrame(dir = dir) },
+        applySkipSilencePreset = { preset ->
+            mediaController?.applySkipSilencePreset(preset = preset)
+        },
     )
 
     private suspend fun currentMediaDirectory(): Uri? {
@@ -621,10 +659,17 @@ class PlayerActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.data != null) {
+            val newRequest = PlayerApi(intent)
+            val handedOff = maybeHandoffContentUriToVirtualDisplay(
+                launchIntent = intent,
+                request = newRequest,
+            )
+            if (handedOff) return
             val previousBackgroundMode = playerApi.launchInBackground
             playbackRequestJob?.cancel()
             setIntent(intent)
-            playerApi = PlayerApi(intent)
+            playerApi = newRequest
+            mediaController?.reportDisplayId(currentActivityDisplayId())
             if (playerApi.launchInBackground) mediaController?.removeListener(playbackStateListener)
             isPlaybackFinished = false
             hasPlaybackStarted = false
@@ -709,5 +754,83 @@ class PlayerActivity : ComponentActivity() {
 
     fun removeOnWindowAttributesChangedListener(listener: Consumer<WindowManager.LayoutParams?>) {
         onWindowAttributesChangedListener.remove(listener)
+    }
+
+    private fun currentActivityDisplayId(): Int = if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+    ) {
+        display?.displayId ?: Display.DEFAULT_DISPLAY
+    } else {
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay?.displayId ?: Display.DEFAULT_DISPLAY
+    }
+
+    private fun maybeHandoffContentUriToVirtualDisplay(
+        launchIntent: Intent,
+        request: PlayerApi,
+    ): Boolean {
+        if (request.launchInBackground) return false
+        val handoffDone = launchIntent.getBooleanExtra(
+            EXTRA_VD_HANDOFF_DONE,
+            false,
+        )
+        if (handoffDone) return false
+        val uri = launchIntent.data ?: return false
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
+        if (launchIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) return false
+        if (currentActivityDisplayId() != Display.DEFAULT_DISPLAY) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val targetDisplayId = findActiveVirtualDisplayId() ?: return false
+
+        runCatching {
+            retainPlaybackUriPermissions(
+                launchIntent = launchIntent,
+                items = listOf(MediaItem.fromUri(uri)),
+            )
+        }
+
+        val handoffIntent = Intent(
+            this,
+            PlayerActivity::class.java,
+        ).apply {
+            action = launchIntent.action ?: Intent.ACTION_VIEW
+            setDataAndType(
+                uri,
+                launchIntent.type,
+            )
+            launchIntent.extras?.let(::putExtras)
+            clipData = launchIntent.clipData
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            putExtra(
+                EXTRA_VD_HANDOFF_DONE,
+                true,
+            )
+        }
+        val options = ActivityOptions.makeBasic()
+            .setLaunchDisplayId(targetDisplayId)
+            .toBundle()
+        return runCatching {
+            startActivity(
+                handoffIntent,
+                options,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                overrideActivityTransition(
+                    OVERRIDE_TRANSITION_CLOSE,
+                    0,
+                    0,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(
+                    0,
+                    0,
+                )
+            }
+            finish()
+            true
+        }.getOrDefault(false)
     }
 }

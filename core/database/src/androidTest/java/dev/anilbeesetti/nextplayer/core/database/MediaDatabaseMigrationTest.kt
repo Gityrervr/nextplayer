@@ -241,6 +241,65 @@ class MediaDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migrate13To14_preservesMediaStateAndCreatesLectureBookmarkTable() {
+        helper.createDatabase(
+            name = "bookmark-migration",
+            version = 13,
+        ).apply {
+            execSQL(
+                """
+                INSERT INTO media_state (
+                    uri, playback_position, external_subs, external_audio,
+                    video_scale, subtitle_delay, subtitle_speed
+                ) VALUES ('content://lecture/1', 42000, '', '', 1, 0, 1)
+                """.trimIndent(),
+            )
+            close()
+        }
+        helper.runMigrationsAndValidate(
+            name = "bookmark-migration",
+            version = 14,
+            validateDroppedTables = true,
+            MediaDatabase.MIGRATION_13_14,
+        ).use { db ->
+            val query = "SELECT playback_position FROM media_state " +
+                "WHERE uri = 'content://lecture/1'"
+            db.query(query = query).use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals(
+                    42000L,
+                    cursor.getLong(0),
+                )
+            }
+            db.execSQL(
+                sql = "INSERT INTO lecture_bookmark (media_uri, position_ms, label, created_at) " +
+                    "VALUES ('content://lecture/1', 15000, 'Theorem 1', 999)",
+            )
+            db.query(
+                query = "SELECT media_uri, position_ms, label, created_at FROM lecture_bookmark",
+            ).use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals(
+                    "content://lecture/1",
+                    cursor.getString(0),
+                )
+                assertEquals(
+                    15000L,
+                    cursor.getLong(1),
+                )
+                assertEquals(
+                    "Theorem 1",
+                    cursor.getString(2),
+                )
+                assertEquals(
+                    999L,
+                    cursor.getLong(3),
+                )
+            }
+        }
+    }
+
     private companion object {
         const val TEST_DB = "migration-test"
     }

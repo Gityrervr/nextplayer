@@ -1,6 +1,7 @@
 package dev.anilbeesetti.nextplayer.feature.player
 
 import androidx.lifecycle.viewModelScope
+import dev.anilbeesetti.nextplayer.core.data.repository.fake.FakeLectureBookmarkRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.fake.FakeMediaRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.fake.FakePreferencesRepository
 import dev.anilbeesetti.nextplayer.core.domain.GetSortedPlaylistUseCase
@@ -49,6 +50,7 @@ class PlayerViewModelTest {
                 context = RuntimeEnvironment.getApplication(),
                 defaultDispatcher = dispatcher,
             ),
+            lectureBookmarkRepository = FakeLectureBookmarkRepository(),
             output = PlayerViewModel.Output(
                 navigateUp = {},
                 selectSubtitle = {},
