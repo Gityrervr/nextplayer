@@ -375,3 +375,10 @@ internal fun Bundle.abLoopState(): AbLoopState {
         bMs = bMs,
     )
 }
+
+internal fun Bundle.skipSilenceEnabledOrNull(): Boolean? =
+    if (containsKey(CustomCommands.SKIP_SILENCE_ENABLED_KEY)) {
+        getBoolean(CustomCommands.SKIP_SILENCE_ENABLED_KEY)
+    } else {
+        null
+    }

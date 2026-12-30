@@ -46,6 +46,7 @@ data class BridgeStateSnapshot(
     val chapter: String? = null,
     val cue: String? = null,
     val displayId: Int = 0,
+    val floatingControls: Boolean = true,
 )
 
 @Serializable
@@ -64,6 +65,7 @@ data class BridgePushEvent(
     val chapter: String? = null,
     val cue: String? = null,
     val displayId: Int,
+    val floatingControls: Boolean = true,
 )
 
 class LoopbackBridgeServer(
@@ -186,6 +188,7 @@ class LoopbackBridgeServer(
             chapter = snapshot.chapter,
             cue = snapshot.cue,
             displayId = snapshot.displayId,
+            floatingControls = snapshot.floatingControls,
         )
         val encoded = json.encodeToString(
             serializer = BridgePushEvent.serializer(),
@@ -251,6 +254,7 @@ class LoopbackBridgeServer(
                     chapter = initialSnapshot.chapter,
                     cue = initialSnapshot.cue,
                     displayId = initialSnapshot.displayId,
+                    floatingControls = initialSnapshot.floatingControls,
                 ),
             )
             if (!connection.sendLine(helloLine)) return

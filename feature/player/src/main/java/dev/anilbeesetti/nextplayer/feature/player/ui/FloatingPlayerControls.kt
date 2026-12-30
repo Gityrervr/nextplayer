@@ -20,10 +20,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +52,43 @@ import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.feature.player.state.PlaybackParametersState
 import kotlin.math.roundToInt
 
+@Stable
+class FloatingControlsPositionState(
+    initialInitialized: Boolean = false,
+    initialOffsetX: Float = 0f,
+    initialOffsetY: Float = 0f,
+) {
+    var initialized by mutableStateOf(initialInitialized)
+    var offsetX by mutableFloatStateOf(initialOffsetX)
+    var offsetY by mutableFloatStateOf(initialOffsetY)
+
+    companion object {
+        val Saver: Saver<FloatingControlsPositionState, Any> = listSaver(
+            save = { state ->
+                listOf(
+                    state.initialized,
+                    state.offsetX,
+                    state.offsetY,
+                )
+            },
+            restore = { saved ->
+                FloatingControlsPositionState(
+                    initialInitialized = saved[0] as Boolean,
+                    initialOffsetX = saved[1] as Float,
+                    initialOffsetY = saved[2] as Float,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+fun rememberFloatingControlsPositionState(): FloatingControlsPositionState = rememberSaveable(
+    saver = FloatingControlsPositionState.Saver,
+) {
+    FloatingControlsPositionState()
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun FloatingPlayerControls(
@@ -56,6 +96,8 @@ fun FloatingPlayerControls(
     playbackParametersState: PlaybackParametersState,
     onOpenSkipSilenceSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    positionState: FloatingControlsPositionState = rememberFloatingControlsPositionState(),
+    onInteraction: () -> Unit = {},
 ) {
     val playPauseButtonState = rememberPlayPauseButtonState(player = player)
     val density = LocalDensity.current
@@ -67,23 +109,19 @@ fun FloatingPlayerControls(
         val defaultMarginPx = with(density) { 20.dp.toPx() }
         val defaultBottomMarginPx = with(density) { 96.dp.toPx() }
 
-        var initialized by rememberSaveable { mutableStateOf(false) }
-        var offsetX by rememberSaveable { mutableFloatStateOf(0f) }
-        var offsetY by rememberSaveable { mutableFloatStateOf(0f) }
-
         val maxOffsetX = (maxWidthPx - controlSize.width).coerceAtLeast(0f)
         val maxOffsetY = (maxHeightPx - controlSize.height).coerceAtLeast(0f)
 
-        val clampedOffsetX = if (initialized) {
-            offsetX.coerceIn(
+        val clampedOffsetX = if (positionState.initialized) {
+            positionState.offsetX.coerceIn(
                 minimumValue = 0f,
                 maximumValue = maxOffsetX,
             )
         } else {
             (maxWidthPx - controlSize.width - defaultMarginPx).coerceAtLeast(0f)
         }
-        val clampedOffsetY = if (initialized) {
-            offsetY.coerceIn(
+        val clampedOffsetY = if (positionState.initialized) {
+            positionState.offsetY.coerceIn(
                 minimumValue = 0f,
                 maximumValue = maxOffsetY,
             )
@@ -105,12 +143,12 @@ fun FloatingPlayerControls(
                     )
                 }
                 .onSizeChanged { newSize ->
-                    if (!initialized && newSize.width > 0 && newSize.height > 0) {
-                        offsetX = (maxWidthPx - newSize.width - defaultMarginPx)
-                            .coerceAtLeast(0f)
-                        offsetY = (maxHeightPx - newSize.height - defaultBottomMarginPx)
-                            .coerceAtLeast(0f)
-                        initialized = true
+                    if (!positionState.initialized && newSize.width > 0 && newSize.height > 0) {
+                        val initX = maxWidthPx - newSize.width - defaultMarginPx
+                        val initY = maxHeightPx - newSize.height - defaultBottomMarginPx
+                        positionState.offsetX = initX.coerceAtLeast(0f)
+                        positionState.offsetY = initY.coerceAtLeast(0f)
+                        positionState.initialized = true
                     }
                     controlSize = newSize
                 }
@@ -129,15 +167,16 @@ fun FloatingPlayerControls(
                             val delta = change.position - down.position
                             if (delta.getDistance() > touchSlop) {
                                 dragging = true
-                                offsetX = (offsetX + delta.x).coerceIn(
+                                onInteraction()
+                                positionState.offsetX = (positionState.offsetX + delta.x).coerceIn(
                                     minimumValue = 0f,
                                     maximumValue = maxOffsetX,
                                 )
-                                offsetY = (offsetY + delta.y).coerceIn(
+                                positionState.offsetY = (positionState.offsetY + delta.y).coerceIn(
                                     minimumValue = 0f,
                                     maximumValue = maxOffsetY,
                                 )
-                                initialized = true
+                                positionState.initialized = true
                                 change.consume()
                             }
                         }
@@ -145,15 +184,16 @@ fun FloatingPlayerControls(
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
+                                onInteraction()
                                 change.consume()
                                 break
                             }
                             val dragDelta = change.positionChange()
-                            offsetX = (offsetX + dragDelta.x).coerceIn(
+                            positionState.offsetX = (positionState.offsetX + dragDelta.x).coerceIn(
                                 minimumValue = 0f,
                                 maximumValue = maxOffsetX,
                             )
-                            offsetY = (offsetY + dragDelta.y).coerceIn(
+                            positionState.offsetY = (positionState.offsetY + dragDelta.y).coerceIn(
                                 minimumValue = 0f,
                                 maximumValue = maxOffsetY,
                             )
@@ -182,7 +222,10 @@ fun FloatingPlayerControls(
                     .background(color = Color.White.copy(alpha = 0.16f))
                     .clickable(
                         enabled = playPauseButtonState.isEnabled,
-                        onClick = playPauseButtonState::onClick,
+                        onClick = {
+                            playPauseButtonState.onClick()
+                            onInteraction()
+                        },
                     )
                     .semantics { contentDescription = playPauseDescription },
                 contentAlignment = Alignment.Center,
@@ -211,7 +254,12 @@ fun FloatingPlayerControls(
                             Color.White.copy(alpha = 0.16f)
                         },
                     )
-                    .clickable(onClick = playbackParametersState::toggleSkipSilence)
+                    .clickable(
+                        onClick = {
+                            playbackParametersState.toggleSkipSilence()
+                            onInteraction()
+                        },
+                    )
                     .padding(
                         horizontal = 12.dp,
                         vertical = 10.dp,

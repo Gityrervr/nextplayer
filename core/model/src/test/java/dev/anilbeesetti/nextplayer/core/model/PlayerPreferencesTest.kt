@@ -34,4 +34,18 @@ class PlayerPreferencesTest {
             restored,
         )
     }
+
+    @Test
+    fun `floating controls defaults to enabled and survives serialization`() {
+        val legacy = Json.decodeFromString<PlayerPreferences>(
+            string = """{"autoplay":true}""",
+        )
+        assertTrue(legacy.showFloatingControls)
+
+        val disabled = PlayerPreferences(showFloatingControls = false)
+        val restored = Json.decodeFromString<PlayerPreferences>(
+            Json.encodeToString(value = disabled),
+        )
+        assertFalse(restored.showFloatingControls)
+    }
 }

@@ -106,11 +106,29 @@ class PlayerViewModel(
 
             is PlayerAction.UpdateSkipSilenceConfig -> updateSkipSilenceConfig(action)
 
+            is PlayerAction.SetFloatingControlsVisible -> setFloatingControlsVisible(action.visible)
+
+            is PlayerAction.ToggleFloatingControls -> toggleFloatingControls()
+
+            is PlayerAction.UpdateSkipSilenceEnabled -> stateInternal.update {
+                it.copy(skipSilenceEnabled = action.enabled)
+            }
+
             is PlayerAction.UpdateCurrentMediaUri -> observeBookmarksForUri(action.uri)
 
             is PlayerAction.AddBookmark -> addBookmark(
                 positionMs = action.positionMs,
                 label = action.label,
+            )
+
+            is PlayerAction.RenameBookmark -> renameBookmark(
+                id = action.id,
+                label = action.label,
+            )
+
+            is PlayerAction.ImportBookmarks -> importBookmarks(
+                entries = action.entries,
+                onComplete = action.onComplete,
             )
 
             is PlayerAction.DeleteBookmark -> deleteBookmark(action.id)
@@ -254,6 +272,22 @@ class PlayerViewModel(
         }
     }
 
+    private fun setFloatingControlsVisible(visible: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(showFloatingControls = visible)
+            }
+        }
+    }
+
+    private fun toggleFloatingControls() {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(showFloatingControls = !it.showFloatingControls)
+            }
+        }
+    }
+
     private fun observeBookmarksForUri(uri: String?) {
         if (stateInternal.value.currentMediaUri == uri && bookmarksJob != null) return
         bookmarksJob?.cancel()
@@ -285,6 +319,30 @@ class PlayerViewModel(
         }
     }
 
+    private fun renameBookmark(id: Long, label: String) {
+        viewModelScope.launch {
+            lectureBookmarkRepository.updateBookmarkLabel(
+                id = id,
+                label = label,
+            )
+        }
+    }
+
+    private fun importBookmarks(entries: List<Pair<Long, String>>, onComplete: (Int) -> Unit) {
+        val uri = stateInternal.value.currentMediaUri
+        if (uri == null || entries.isEmpty()) {
+            onComplete(0)
+            return
+        }
+        viewModelScope.launch {
+            val imported = lectureBookmarkRepository.importBookmarks(
+                mediaUri = uri,
+                items = entries,
+            )
+            onComplete(imported.size)
+        }
+    }
+
     private fun deleteBookmark(id: Long) {
         viewModelScope.launch {
             lectureBookmarkRepository.deleteBookmark(id = id)
@@ -310,6 +368,7 @@ data class PlayerUiState(
     val bookmarks: List<LectureBookmark> = emptyList(),
     val abLoopState: AbLoopState = AbLoopState(),
     val isTranscriptDrawerOpen: Boolean = false,
+    val skipSilenceEnabled: Boolean? = null,
 )
 
 sealed interface PlayerAction {
@@ -337,8 +396,17 @@ sealed interface PlayerAction {
         val minGapForDirectSkipMs: Long? = null,
     ) : PlayerAction
 
+    data class SetFloatingControlsVisible(val visible: Boolean) : PlayerAction
+    data object ToggleFloatingControls : PlayerAction
+    data class UpdateSkipSilenceEnabled(val enabled: Boolean) : PlayerAction
     data class UpdateCurrentMediaUri(val uri: String?) : PlayerAction
     data class AddBookmark(val positionMs: Long, val label: String = "") : PlayerAction
+    data class RenameBookmark(val id: Long, val label: String) : PlayerAction
+    data class ImportBookmarks(
+        val entries: List<Pair<Long, String>>,
+        val onComplete: (Int) -> Unit = {},
+    ) : PlayerAction
+
     data class DeleteBookmark(val id: Long) : PlayerAction
     data class SetAbRepeat(
         val aMs: Long? = null,

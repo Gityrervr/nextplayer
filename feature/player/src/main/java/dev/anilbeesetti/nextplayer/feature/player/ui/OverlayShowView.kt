@@ -41,6 +41,7 @@ fun BoxScope.OverlayShowView(
     onSubtitleOptionEvent: (SubtitleOptionsEvent) -> Unit = {},
     onVideoContentScaleChanged: (VideoContentScale) -> Unit = {},
     onUpdateSkipSilenceConfig: (PlayerAction.UpdateSkipSilenceConfig) -> Unit = {},
+    onSetFloatingControlsVisible: (Boolean) -> Unit = {},
 ) {
     Box(
         modifier = Modifier
@@ -83,6 +84,7 @@ fun BoxScope.OverlayShowView(
         playbackParametersState = playbackParametersState,
         playerPreferences = playerPreferences,
         onUpdateSkipSilenceConfig = onUpdateSkipSilenceConfig,
+        onSetFloatingControlsVisible = onSetFloatingControlsVisible,
     )
 
     VideoContentScaleSelectorView(

@@ -1,6 +1,8 @@
 package dev.anilbeesetti.nextplayer.feature.player.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -42,7 +45,11 @@ internal fun QuickStudyStrip(
     onFrameStep: (Int) -> Unit,
     onCycleAbLoop: () -> Unit,
     onAddBookmark: () -> Unit,
+    onAddBookmarkLongClick: () -> Unit,
+    onCaptureFrame: () -> Unit,
+    onCaptureFrameLongClick: () -> Unit,
     onSelectSkipSilencePreset: (SkipSilencePreset) -> Unit,
+    onToggleFloatingControls: () -> Unit,
     onToggleTranscript: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -129,6 +136,14 @@ internal fun QuickStudyStrip(
                 label = stringResource(coreUiR.string.study_strip_add_bookmark),
                 selected = false,
                 onClick = onAddBookmark,
+                onLongClick = onAddBookmarkLongClick,
+            )
+
+            StudyChip(
+                label = stringResource(coreUiR.string.study_strip_capture_frame),
+                selected = false,
+                onClick = onCaptureFrame,
+                onLongClick = onCaptureFrameLongClick,
             )
 
             StudyChip(
@@ -143,6 +158,12 @@ internal fun QuickStudyStrip(
             )
 
             StudyChip(
+                label = stringResource(coreUiR.string.study_strip_floating_pill),
+                selected = playerPreferences.showFloatingControls,
+                onClick = onToggleFloatingControls,
+            )
+
+            StudyChip(
                 label = stringResource(coreUiR.string.study_strip_transcript),
                 selected = isTranscriptOpen,
                 onClick = onToggleTranscript,
@@ -151,8 +172,14 @@ internal fun QuickStudyStrip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StudyChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun StudyChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     val bgColor = if (selected) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -163,9 +190,15 @@ private fun StudyChip(label: String, selected: Boolean, onClick: () -> Unit) {
     } else {
         Color.White
     }
+    val chipShape = RoundedCornerShape(14.dp)
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .clip(chipShape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+        shape = chipShape,
         color = bgColor,
     ) {
         Text(

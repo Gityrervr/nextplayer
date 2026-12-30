@@ -70,6 +70,10 @@ class PlaybackParametersState(private val player: Player, private val scope: Cor
         setIsSkipSilenceEnabled(!skipSilenceEnabled)
     }
 
+    fun syncSkipSilenceEnabled(enabled: Boolean) {
+        skipSilenceEnabled = enabled
+    }
+
     fun setIsSkipSilenceEnabled(enabled: Boolean) {
         skipSilenceEnabled = enabled
         scope.launch {

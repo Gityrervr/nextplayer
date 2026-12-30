@@ -105,6 +105,13 @@ private fun PlayerPreferencesScreenContent(
                     onClick = { onAction(PlayerPreferencesUiEvent.ToggleUseMaterialYouControls) },
                     isFirstItem = true,
                 )
+                PreferenceSwitch(
+                    title = stringResource(id = R.string.floating_controls),
+                    description = stringResource(id = R.string.floating_controls_description),
+                    icon = NextIcons.SmartButton,
+                    isChecked = state.preferences.showFloatingControls,
+                    onClick = { onAction(PlayerPreferencesUiEvent.ToggleShowFloatingControls) },
+                )
                 PreferenceSlider(
                     title = stringResource(R.string.controller_timeout),
                     description = if (state.preferences.controllerAutoHideTimeout == 0) {

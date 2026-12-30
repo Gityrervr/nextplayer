@@ -35,6 +35,45 @@ class FakeLectureBookmarkRepository : LectureBookmarkRepository {
         return item
     }
 
+    override suspend fun updateBookmarkLabel(id: Long, label: String) {
+        val trimmed = label.trim()
+        bookmarks.value = bookmarks.value.map { item ->
+            if (item.id == id) item.copy(label = trimmed) else item
+        }
+    }
+
+    override suspend fun importBookmarks(
+        mediaUri: String,
+        items: List<Pair<Long, String>>,
+    ): List<LectureBookmark> {
+        if (items.isEmpty()) return emptyList()
+        val existingKeys = bookmarks.value
+            .filter { it.mediaUri == mediaUri }
+            .map { it.positionMs to it.label.trim() }
+            .toMutableSet()
+        val now = System.currentTimeMillis()
+        val added = mutableListOf<LectureBookmark>()
+        items.forEachIndexed { index, (rawPositionMs, rawLabel) ->
+            val positionMs = rawPositionMs.coerceAtLeast(0L)
+            val label = rawLabel.trim()
+            if (existingKeys.add(positionMs to label)) {
+                added.add(
+                    LectureBookmark(
+                        id = nextId++,
+                        mediaUri = mediaUri,
+                        positionMs = positionMs,
+                        label = label,
+                        createdAt = now + index,
+                    ),
+                )
+            }
+        }
+        if (added.isNotEmpty()) {
+            bookmarks.value = bookmarks.value + added
+        }
+        return added
+    }
+
     override suspend fun deleteBookmark(id: Long) {
         bookmarks.value = bookmarks.value.filterNot { it.id == id }
     }

@@ -2,6 +2,9 @@ package dev.anilbeesetti.nextplayer.feature.player
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +46,7 @@ import dev.anilbeesetti.nextplayer.feature.player.ui.FloatingPlayerControls
 import dev.anilbeesetti.nextplayer.feature.player.ui.OverlayShowView
 import dev.anilbeesetti.nextplayer.feature.player.ui.OverlayView
 import dev.anilbeesetti.nextplayer.feature.player.ui.PlayerGestureIndicators
+import dev.anilbeesetti.nextplayer.feature.player.ui.rememberFloatingControlsPositionState
 import kotlin.time.Duration.Companion.seconds
 
 /** Controls and overlays shared by live playback and the previewable content. */
@@ -82,6 +86,7 @@ internal fun MediaPlayerControls(
         dpadUpDown = dpadUpDown,
         isTv = isTv,
     )
+    val floatingPositionState = rememberFloatingControlsPositionState()
     var overlayView by remember { mutableStateOf<OverlayView?>(value = null) }
     LaunchedEffect(metadataState.mediaId) {
         if (overlayView == OverlayView.CHAPTERS) overlayView = null
@@ -178,14 +183,22 @@ internal fun MediaPlayerControls(
                 )
             }
 
-            if (
+            val showFloatingControls = playerPreferences.showFloatingControls &&
+                controlsVisibilityState.controlsVisible &&
                 !isInPictureInPictureMode &&
                 !controlsVisibilityState.controlsLocked &&
+                !state.isTranscriptDrawerOpen &&
                 overlayView == null
+            AnimatedVisibility(
+                visible = showFloatingControls,
+                enter = fadeIn(),
+                exit = fadeOut(),
             ) {
                 FloatingPlayerControls(
                     player = player,
                     playbackParametersState = playbackParametersState,
+                    positionState = floatingPositionState,
+                    onInteraction = { controlsVisibilityState.showControls() },
                     onOpenSkipSilenceSettings = { showOverlay(OverlayView.PLAYBACK_SPEED) },
                 )
             }
@@ -222,6 +235,9 @@ internal fun MediaPlayerControls(
                 onVideoContentScaleChanged =
                     videoZoomAndContentScaleState::onVideoContentScaleChanged,
                 onUpdateSkipSilenceConfig = { onAction(it) },
+                onSetFloatingControlsVisible = { visible ->
+                    onAction(PlayerAction.SetFloatingControlsVisible(visible = visible))
+                },
             )
         }
     }

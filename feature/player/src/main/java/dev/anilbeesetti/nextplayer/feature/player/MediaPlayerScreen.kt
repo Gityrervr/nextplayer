@@ -6,10 +6,18 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -18,6 +26,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +35,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -38,6 +49,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util.getStringForTime
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
+import dev.anilbeesetti.nextplayer.feature.player.service.FrameCaptureResult
+import dev.anilbeesetti.nextplayer.feature.player.service.VideoFrameCaptureBus
+import dev.anilbeesetti.nextplayer.feature.player.service.captureCleanVideoFrame
+import dev.anilbeesetti.nextplayer.feature.player.service.formatBookmarkTimestamp
 import dev.anilbeesetti.nextplayer.feature.player.state.ControlsVisibilityState
 import dev.anilbeesetti.nextplayer.feature.player.state.PlayerOrientationEffect
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberBrightnessState
@@ -63,6 +78,7 @@ import dev.anilbeesetti.nextplayer.feature.player.ui.TranscriptSideDrawer
 import dev.anilbeesetti.nextplayer.feature.player.ui.preview.rememberPreviewPlayer
 import dev.anilbeesetti.nextplayer.feature.player.utils.PlayerApi
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.launch
 
 val LocalControlsVisibilityState = compositionLocalOf<ControlsVisibilityState?> { null }
 val LocalUseMaterialYouControls = compositionLocalOf { false }
@@ -163,7 +179,88 @@ internal fun MediaPlayerContent(
         onPositionSaved = { onAction(PlayerAction.UpdateSubtitleOffset(it)) },
     )
     val hapticFeedback = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
+    val rootView = LocalView.current.rootView
     var isPlaying by remember(player) { mutableStateOf(player.isPlaying) }
+    var namedBookmarkPosMs by remember { mutableStateOf<Long?>(null) }
+    var namedBookmarkLabel by remember { mutableStateOf("") }
+    var captureBookmarkDialogPosMs by remember { mutableStateOf<Long?>(null) }
+    var captureBookmarkLabel by remember { mutableStateOf("") }
+
+    LaunchedEffect(state.skipSilenceEnabled) {
+        state.skipSilenceEnabled?.let(playbackParametersState::syncSkipSilenceEnabled)
+    }
+
+    if (!isPreview) {
+        DisposableEffect(
+            player,
+            rootView,
+            context,
+        ) {
+            val captureHandler: suspend () -> FrameCaptureResult = {
+                captureCleanVideoFrame(
+                    context = context,
+                    rootView = rootView,
+                    player = player,
+                )
+            }
+            VideoFrameCaptureBus.handler = captureHandler
+            onDispose {
+                if (VideoFrameCaptureBus.handler === captureHandler) {
+                    VideoFrameCaptureBus.handler = null
+                }
+            }
+        }
+    }
+
+    fun triggerFrameCapture(saveBookmark: Boolean, label: String? = null) {
+        coroutineScope.launch {
+            val result = captureCleanVideoFrame(
+                context = context,
+                rootView = rootView,
+                player = player,
+            )
+            if (result.ok) {
+                if (saveBookmark) {
+                    val resolvedLabel = label?.trim().orEmpty().ifEmpty {
+                        context.getString(
+                            R.string.capture_frame_default_bookmark_label,
+                            formatBookmarkTimestamp(result.positionMs),
+                        )
+                    }
+                    onAction(
+                        PlayerAction.AddBookmark(
+                            positionMs = result.positionMs,
+                            label = resolvedLabel,
+                        ),
+                    )
+                    Toast.makeText(
+                        context,
+                        context.getString(
+                            R.string.frame_capture_saved_with_bookmark,
+                            formatBookmarkTimestamp(result.positionMs),
+                        ),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        context.getString(
+                            R.string.frame_capture_saved,
+                            result.fileName.orEmpty(),
+                        ),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } else {
+                Toast.makeText(
+                    context,
+                    R.string.frame_capture_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -342,9 +439,29 @@ internal fun MediaPlayerContent(
                     ).show()
                     controlsVisibilityState.showControls()
                 },
+                onAddBookmarkLongClick = {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    namedBookmarkPosMs = player.currentPosition.coerceAtLeast(0L)
+                    namedBookmarkLabel = ""
+                    controlsVisibilityState.showControls()
+                },
+                onCaptureFrame = {
+                    triggerFrameCapture(saveBookmark = false)
+                    controlsVisibilityState.showControls()
+                },
+                onCaptureFrameLongClick = {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    captureBookmarkDialogPosMs = player.currentPosition.coerceAtLeast(0L)
+                    captureBookmarkLabel = ""
+                    controlsVisibilityState.showControls()
+                },
                 onSelectSkipSilencePreset = { preset ->
                     onAction(PlayerAction.ApplySkipSilencePreset(preset = preset))
                     playbackParametersState.setIsSkipSilenceEnabled(true)
+                    controlsVisibilityState.showControls()
+                },
+                onToggleFloatingControls = {
+                    onAction(PlayerAction.ToggleFloatingControls)
                     controlsVisibilityState.showControls()
                 },
                 onToggleTranscript = {
@@ -362,6 +479,22 @@ internal fun MediaPlayerContent(
             onSeekTo = { positionMs ->
                 player.seekTo(positionMs)
             },
+            onRenameBookmark = { id, label ->
+                onAction(
+                    PlayerAction.RenameBookmark(
+                        id = id,
+                        label = label,
+                    ),
+                )
+            },
+            onImportBookmarks = { entries, onComplete ->
+                onAction(
+                    PlayerAction.ImportBookmarks(
+                        entries = entries,
+                        onComplete = onComplete,
+                    ),
+                )
+            },
             onDeleteBookmark = { id ->
                 onAction(PlayerAction.DeleteBookmark(id = id))
             },
@@ -369,6 +502,110 @@ internal fun MediaPlayerContent(
                 onAction(PlayerAction.DismissTranscriptDrawer)
             },
         )
+        namedBookmarkPosMs?.let { posMs ->
+            AlertDialog(
+                onDismissRequest = { namedBookmarkPosMs = null },
+                title = {
+                    Text(text = stringResource(R.string.add_bookmark_title))
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = formatBookmarkTimestamp(posMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        OutlinedTextField(
+                            value = namedBookmarkLabel,
+                            onValueChange = { namedBookmarkLabel = it },
+                            placeholder = {
+                                Text(text = stringResource(R.string.bookmark_label_hint))
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            onAction(
+                                PlayerAction.AddBookmark(
+                                    positionMs = posMs,
+                                    label = namedBookmarkLabel,
+                                ),
+                            )
+                            Toast.makeText(
+                                context,
+                                context.getString(
+                                    R.string.study_strip_bookmark_added,
+                                    getStringForTime(posMs),
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            namedBookmarkPosMs = null
+                        },
+                    ) {
+                        Text(text = stringResource(R.string.save))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { namedBookmarkPosMs = null }) {
+                        Text(text = stringResource(R.string.cancel))
+                    }
+                },
+            )
+        }
+        captureBookmarkDialogPosMs?.let { posMs ->
+            AlertDialog(
+                onDismissRequest = { captureBookmarkDialogPosMs = null },
+                title = {
+                    Text(text = stringResource(R.string.capture_frame_bookmark_title))
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = formatBookmarkTimestamp(posMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        OutlinedTextField(
+                            value = captureBookmarkLabel,
+                            onValueChange = { captureBookmarkLabel = it },
+                            placeholder = {
+                                Text(text = stringResource(R.string.bookmark_label_hint))
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val label = captureBookmarkLabel
+                            captureBookmarkDialogPosMs = null
+                            triggerFrameCapture(
+                                saveBookmark = true,
+                                label = label,
+                            )
+                        },
+                    ) {
+                        Text(text = stringResource(R.string.capture_frame_and_bookmark))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            captureBookmarkDialogPosMs = null
+                            triggerFrameCapture(saveBookmark = false)
+                        },
+                    ) {
+                        Text(text = stringResource(R.string.capture_frame_only))
+                    }
+                },
+            )
+        }
         if (volumeAndBrightnessGestureState != null && volumeState != null &&
             brightnessState != null
         ) {

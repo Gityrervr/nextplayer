@@ -15,5 +15,12 @@ interface LectureBookmarkRepository {
         label: String = "",
     ): LectureBookmark
 
+    suspend fun updateBookmarkLabel(id: Long, label: String)
+
+    suspend fun importBookmarks(
+        mediaUri: String,
+        items: List<Pair<Long, String>>,
+    ): List<LectureBookmark>
+
     suspend fun deleteBookmark(id: Long)
 }

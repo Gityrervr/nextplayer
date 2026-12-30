@@ -69,6 +69,7 @@ fun BoxScope.PlaybackSpeedSelectorView(
     ),
     playerPreferences: PlayerPreferences = PlayerPreferences(),
     onUpdateSkipSilenceConfig: (PlayerAction.UpdateSkipSilenceConfig) -> Unit = {},
+    onSetFloatingControlsVisible: (Boolean) -> Unit = {},
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val liveStatus by SilenceVisualizerBus.status.collectAsStateWithLifecycle()
@@ -421,6 +422,32 @@ fun BoxScope.PlaybackSpeedSelectorView(
                             ),
                         )
                     },
+                )
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            Row(
+                modifier = Modifier
+                    .clip(shape = RoundedCornerShape(4.dp))
+                    .toggleable(
+                        value = playerPreferences.showFloatingControls,
+                        onValueChange = onSetFloatingControlsVisible,
+                    )
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.floating_controls),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(weight = 1f),
+                )
+                NextSwitch(
+                    checked = playerPreferences.showFloatingControls,
+                    onCheckedChange = null,
                 )
             }
 

@@ -73,4 +73,24 @@ class PlayerPreferencesViewModelTest {
 
         assertTrue(viewModel.state.value.preferences.enableTunneledPlayback)
     }
+
+    @Test
+    fun toggleShowFloatingControlsUpdatesRepositoryAndScreenState() =
+        runTest(context = dispatcher) {
+        val viewModel = PlayerPreferencesViewModel(
+            preferencesRepository = repository,
+            PlayerPreferencesViewModel.Output(navigateUp = {}),
+        )
+        assertTrue(viewModel.state.value.preferences.showFloatingControls)
+
+        viewModel.onAction(action = PlayerPreferencesUiEvent.ToggleShowFloatingControls)
+        advanceUntilIdle()
+        assertFalse(repository.playerPreferences.value.showFloatingControls)
+        assertFalse(viewModel.state.value.preferences.showFloatingControls)
+
+        viewModel.onAction(action = PlayerPreferencesUiEvent.ToggleShowFloatingControls)
+        advanceUntilIdle()
+        assertTrue(repository.playerPreferences.value.showFloatingControls)
+        assertTrue(viewModel.state.value.preferences.showFloatingControls)
+    }
 }

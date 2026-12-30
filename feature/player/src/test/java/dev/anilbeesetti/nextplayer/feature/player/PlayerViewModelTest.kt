@@ -130,4 +130,83 @@ class PlayerViewModelTest {
             runCurrent()
             assertTrue(viewModel.state.value.playerPreferences.showRemainingTime)
         }
+
+    @Test
+    fun `floating controls visibility toggle persists to preferences`() =
+        runTest(context = dispatcher) {
+            assertTrue(viewModel.state.value.playerPreferences.showFloatingControls)
+
+            viewModel.onAction(PlayerAction.SetFloatingControlsVisible(visible = false))
+            runCurrent()
+            assertFalse(viewModel.state.value.playerPreferences.showFloatingControls)
+
+            viewModel.onAction(PlayerAction.ToggleFloatingControls)
+            runCurrent()
+            assertTrue(viewModel.state.value.playerPreferences.showFloatingControls)
+        }
+
+    @Test
+    fun `bookmarks support add rename deduplicated import and delete`() =
+        runTest(context = dispatcher) {
+            val uri = "content://media/external/video/42"
+            viewModel.onAction(PlayerAction.UpdateCurrentMediaUri(uri = uri))
+            runCurrent()
+
+            viewModel.onAction(
+                PlayerAction.AddBookmark(
+                    positionMs = 15_000L,
+                    label = "",
+                ),
+            )
+            runCurrent()
+            assertEquals(
+                1,
+                viewModel.state.value.bookmarks.size,
+            )
+            val createdId = viewModel.state.value.bookmarks.single().id
+
+            viewModel.onAction(
+                PlayerAction.RenameBookmark(
+                    id = createdId,
+                    label = "  Theorem 1  ",
+                ),
+            )
+            runCurrent()
+            assertEquals(
+                "Theorem 1",
+                viewModel.state.value.bookmarks.single().label,
+            )
+
+            var importedCount = -1
+            viewModel.onAction(
+                PlayerAction.ImportBookmarks(
+                    entries = listOf(
+                        15_000L to "Theorem 1",
+                        65_000L to "Proof",
+                        65_000L to "Proof",
+                    ),
+                    onComplete = { importedCount = it },
+                ),
+            )
+            runCurrent()
+            assertEquals(
+                1,
+                importedCount,
+            )
+            assertEquals(
+                2,
+                viewModel.state.value.bookmarks.size,
+            )
+
+            viewModel.onAction(PlayerAction.DeleteBookmark(id = createdId))
+            runCurrent()
+            assertEquals(
+                1,
+                viewModel.state.value.bookmarks.size,
+            )
+            assertEquals(
+                "Proof",
+                viewModel.state.value.bookmarks.single().label,
+            )
+        }
 }

@@ -35,6 +35,44 @@ class LocalLectureBookmarkRepository(private val lectureBookmarkDao: LectureBook
         return entity.copy(id = id).toModel()
     }
 
+    override suspend fun updateBookmarkLabel(id: Long, label: String) {
+        lectureBookmarkDao.updateLabel(
+            id = id,
+            label = label.trim(),
+        )
+    }
+
+    override suspend fun importBookmarks(
+        mediaUri: String,
+        items: List<Pair<Long, String>>,
+    ): List<LectureBookmark> {
+        if (items.isEmpty()) return emptyList()
+        val existingKeys = lectureBookmarkDao.getByMediaUri(mediaUri = mediaUri)
+            .map { it.positionMs to it.label.trim() }
+            .toMutableSet()
+        val now = System.currentTimeMillis()
+        val toInsert = mutableListOf<LectureBookmarkEntity>()
+        items.forEachIndexed { index, (rawPositionMs, rawLabel) ->
+            val positionMs = rawPositionMs.coerceAtLeast(0L)
+            val label = rawLabel.trim()
+            if (existingKeys.add(positionMs to label)) {
+                toInsert.add(
+                    LectureBookmarkEntity(
+                        mediaUri = mediaUri,
+                        positionMs = positionMs,
+                        label = label,
+                        createdAt = now + index,
+                    ),
+                )
+            }
+        }
+        if (toInsert.isEmpty()) return emptyList()
+        val insertedIds = lectureBookmarkDao.insertAll(bookmarks = toInsert)
+        return toInsert.zip(insertedIds).map { (entity, id) ->
+            entity.copy(id = id).toModel()
+        }
+    }
+
     override suspend fun deleteBookmark(id: Long) {
         lectureBookmarkDao.deleteById(id = id)
     }

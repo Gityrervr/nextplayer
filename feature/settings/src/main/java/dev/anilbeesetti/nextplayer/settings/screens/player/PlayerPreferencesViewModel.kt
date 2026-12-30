@@ -82,6 +82,9 @@ class PlayerPreferencesViewModel(
 
             is PlayerPreferencesUiEvent.ToggleUseMaterialYouControls ->
                 toggleUseMaterialYouControls()
+
+            is PlayerPreferencesUiEvent.ToggleShowFloatingControls ->
+                toggleShowFloatingControls()
         }
     }
 
@@ -182,6 +185,14 @@ class PlayerPreferencesViewModel(
             }
         }
     }
+
+    private fun toggleShowFloatingControls() {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(showFloatingControls = !it.showFloatingControls)
+            }
+        }
+    }
 }
 
 @Stable
@@ -214,4 +225,5 @@ sealed interface PlayerPreferencesUiEvent {
     data class UpdateDefaultPlaybackSpeed(val value: Float) : PlayerPreferencesUiEvent
     data class UpdateControlAutoHideTimeout(val value: Int) : PlayerPreferencesUiEvent
     data object ToggleUseMaterialYouControls : PlayerPreferencesUiEvent
+    data object ToggleShowFloatingControls : PlayerPreferencesUiEvent
 }

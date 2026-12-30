@@ -58,6 +58,7 @@ import dev.anilbeesetti.nextplayer.feature.player.service.retainPlaybackUriPermi
 import dev.anilbeesetti.nextplayer.feature.player.service.setAbRepeat
 import dev.anilbeesetti.nextplayer.feature.player.service.setAudioDecoderMode
 import dev.anilbeesetti.nextplayer.feature.player.service.setVideoDecoderMode
+import dev.anilbeesetti.nextplayer.feature.player.service.skipSilenceEnabledOrNull
 import dev.anilbeesetti.nextplayer.feature.player.service.startBackgroundPlayback
 import dev.anilbeesetti.nextplayer.feature.player.service.stepFrame
 import dev.anilbeesetti.nextplayer.feature.player.service.stopPlayerSession
@@ -241,6 +242,9 @@ class PlayerActivity : ComponentActivity() {
                     viewModel.onAction(
                         PlayerAction.UpdateAbLoopState(extras.abLoopState()),
                     )
+                    extras.skipSilenceEnabledOrNull()?.let { enabled ->
+                        viewModel.onAction(PlayerAction.UpdateSkipSilenceEnabled(enabled))
+                    }
                 },
             )
             LaunchedEffect(key1 = player) {
@@ -254,6 +258,9 @@ class PlayerActivity : ComponentActivity() {
                 viewModel.onAction(
                     PlayerAction.UpdateAbLoopState(player.sessionExtras.abLoopState()),
                 )
+                player.sessionExtras.skipSilenceEnabledOrNull()?.let { enabled ->
+                    viewModel.onAction(PlayerAction.UpdateSkipSilenceEnabled(enabled))
+                }
                 viewModel.onAction(
                     PlayerAction.UpdateCurrentMediaUri(player.currentMediaItem?.mediaId),
                 )

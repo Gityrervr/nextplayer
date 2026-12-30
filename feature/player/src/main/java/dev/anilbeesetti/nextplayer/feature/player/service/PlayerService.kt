@@ -116,9 +116,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
@@ -174,6 +177,7 @@ class PlayerService : MediaSessionService() {
     private var loopbackBridgeServer: LoopbackBridgeServer? = null
     private var bridgeTickJob: Job? = null
     private var silenceObserverJob: Job? = null
+    private var floatingControlsObserverJob: Job? = null
     private val turboPreSpeedByClient = ConcurrentHashMap<String, Float>()
 
     @Volatile
@@ -1122,6 +1126,14 @@ class PlayerService : MediaSessionService() {
                         broadcastBridgeEvent(event = "silence")
                     }
             }
+            floatingControlsObserverJob = serviceScope.launch {
+                preferencesRepository.playerPreferences
+                    .map { it.showFloatingControls }
+                    .distinctUntilChanged()
+                    .collect {
+                        broadcastBridgeEvent(event = "state")
+                    }
+            }
             BridgeCommandBus.handler = { command ->
                 serviceScope.launch(Dispatchers.Main) {
                     executeBridgeCommand(command)
@@ -1223,6 +1235,8 @@ class PlayerService : MediaSessionService() {
         bridgeTickJob = null
         silenceObserverJob?.cancel()
         silenceObserverJob = null
+        floatingControlsObserverJob?.cancel()
+        floatingControlsObserverJob = null
         turboPreSpeedByClient.clear()
         loopbackBridgeServer?.stop()
         loopbackBridgeServer = null
@@ -1715,6 +1729,7 @@ class PlayerService : MediaSessionService() {
             chapter = player?.let(::currentChapterTitle),
             cue = currentCueText,
             displayId = currentDisplayId,
+            floatingControls = playerPreferences.showFloatingControls,
         )
     }
 
@@ -1765,7 +1780,12 @@ class PlayerService : MediaSessionService() {
         return withContext(Dispatchers.Main) {
             runCatching {
                 when (cmd) {
-                    "ping", "get_state" -> Unit
+                    "ping", "get_state" -> buildBridgeResponse(
+                        ok = true,
+                        id = reqId,
+                        cmd = cmd,
+                        error = null,
+                    )
 
                     "turbo" -> {
                         val on = request["on"]?.jsonPrimitive?.booleanOrNull ?: true
@@ -1777,7 +1797,72 @@ class PlayerService : MediaSessionService() {
                             on = on,
                             turboSpeed = targetSpeed,
                         )
+                        buildBridgeResponse(
+                            ok = true,
+                            id = reqId,
+                            cmd = cmd,
+                            error = null,
+                        )
                     }
+
+                    "set_floating_controls", "toggle_floating_controls" -> {
+                        val explicitOn = if (cmd == "toggle_floating_controls") {
+                            null
+                        } else {
+                            request["on"]?.jsonPrimitive?.booleanOrNull
+                                ?: request["visible"]?.jsonPrimitive?.booleanOrNull
+                        }
+                        val nextVisible = updateFloatingControlsPreference(visible = explicitOn)
+                        buildBridgeResponse(
+                            ok = true,
+                            id = reqId,
+                            cmd = cmd,
+                            error = null,
+                        ) {
+                            put(
+                                "floatingControls",
+                                JsonPrimitive(nextVisible),
+                            )
+                        }
+                    }
+
+                    "capture_frame" -> {
+                        val saveBookmark = request["bookmark"]?.jsonPrimitive?.booleanOrNull
+                            ?: request["saveBookmark"]?.jsonPrimitive?.booleanOrNull
+                            ?: request["save_bookmark"]?.jsonPrimitive?.booleanOrNull
+                            ?: false
+                        val label = request["label"]?.jsonPrimitive?.contentOrNull
+                        handleCaptureFrameRpc(
+                            reqId = reqId,
+                            saveBookmark = saveBookmark,
+                            label = label,
+                        )
+                    }
+
+                    "list_bookmarks" -> handleListBookmarksRpc(
+                        reqId = reqId,
+                        request = request,
+                    )
+
+                    "add_bookmark" -> handleAddBookmarkRpc(
+                        reqId = reqId,
+                        request = request,
+                    )
+
+                    "rename_bookmark" -> handleRenameBookmarkRpc(
+                        reqId = reqId,
+                        request = request,
+                    )
+
+                    "delete_bookmark" -> handleDeleteBookmarkRpc(
+                        reqId = reqId,
+                        request = request,
+                    )
+
+                    "import_bookmarks" -> handleImportBookmarksRpc(
+                        reqId = reqId,
+                        request = request,
+                    )
 
                     else -> {
                         val command = BridgeCommand(
@@ -1798,20 +1883,22 @@ class PlayerService : MediaSessionService() {
                             mb = request["mb"]?.jsonPrimitive?.intOrNull,
                             label = request["label"]?.jsonPrimitive?.contentOrNull,
                             uri = request["uri"]?.jsonPrimitive?.contentOrNull,
-                            posMs = request["posMs"]?.jsonPrimitive?.longOrNull
+                            posMs = request["position_ms"]?.jsonPrimitive?.longOrNull
+                                ?: request["positionMs"]?.jsonPrimitive?.longOrNull
+                                ?: request["posMs"]?.jsonPrimitive?.longOrNull
                                 ?: request["pos_ms"]?.jsonPrimitive?.longOrNull,
                             displayId = request["displayId"]?.jsonPrimitive?.intOrNull
                                 ?: request["display_id"]?.jsonPrimitive?.intOrNull,
                         )
                         executeBridgeCommand(command)
+                        buildBridgeResponse(
+                            ok = true,
+                            id = reqId,
+                            cmd = cmd,
+                            error = null,
+                        )
                     }
                 }
-                buildBridgeResponse(
-                    ok = true,
-                    id = reqId,
-                    cmd = cmd,
-                    error = null,
-                )
             }.getOrElse { err ->
                 buildBridgeResponse(
                     ok = false,
@@ -1820,6 +1907,329 @@ class PlayerService : MediaSessionService() {
                     error = err.message ?: "rpc_error",
                 )
             }
+        }
+    }
+
+    private suspend fun updateFloatingControlsPreference(visible: Boolean?): Boolean {
+        var updated = playerPreferences.showFloatingControls
+        preferencesRepository.updatePlayerPreferences { prefs ->
+            updated = visible ?: !prefs.showFloatingControls
+            prefs.copy(showFloatingControls = updated)
+        }
+        broadcastBridgeEvent(event = "state")
+        return updated
+    }
+
+    private suspend fun handleCaptureFrameRpc(
+        reqId: String?,
+        saveBookmark: Boolean,
+        label: String?,
+    ): JsonObject {
+        val captureHandler = VideoFrameCaptureBus.handler
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "capture_frame",
+                error = "no_active_video_surface",
+            )
+        val result = captureHandler()
+        if (!result.ok) {
+            return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "capture_frame",
+                error = result.error ?: "frame_capture_failed",
+            )
+        }
+        val savedBookmark = if (saveBookmark) {
+            val mediaUri = mediaSession?.player?.currentMediaItem?.mediaId
+            if (mediaUri != null) {
+                val resolvedLabel = label?.trim().orEmpty().ifEmpty {
+                    "Frame ${formatBookmarkTimestamp(result.positionMs)}"
+                }
+                lectureBookmarkRepository?.addBookmark(
+                    mediaUri = mediaUri,
+                    positionMs = result.positionMs,
+                    label = resolvedLabel,
+                )?.also {
+                    broadcastBridgeEvent(event = "bookmark")
+                }
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        return buildBridgeResponse(
+            ok = true,
+            id = reqId,
+            cmd = "capture_frame",
+            error = null,
+        ) {
+            result.uri?.let {
+                put(
+                    "uri",
+                    JsonPrimitive(it),
+                )
+            }
+            result.fileName?.let {
+                put(
+                    "fileName",
+                    JsonPrimitive(it),
+                )
+            }
+            result.relativePath?.let {
+                put(
+                    "relativePath",
+                    JsonPrimitive(it),
+                )
+            }
+            put(
+                "positionMs",
+                JsonPrimitive(result.positionMs),
+            )
+            put(
+                "width",
+                JsonPrimitive(result.width),
+            )
+            put(
+                "height",
+                JsonPrimitive(result.height),
+            )
+            savedBookmark?.let { bookmark ->
+                put(
+                    "bookmarkId",
+                    JsonPrimitive(bookmark.id),
+                )
+                put(
+                    "bookmark",
+                    bookmark.toBridgeJson(),
+                )
+            }
+        }
+    }
+
+    private suspend fun handleListBookmarksRpc(reqId: String?, request: JsonObject): JsonObject {
+        val mediaUri = request["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: mediaSession?.player?.currentMediaItem?.mediaId
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "list_bookmarks",
+                error = "no_active_media",
+            )
+        val repo = lectureBookmarkRepository
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "list_bookmarks",
+                error = "bookmark_repository_unavailable",
+            )
+        val bookmarks = repo.getBookmarks(mediaUri = mediaUri)
+        return buildBridgeResponse(
+            ok = true,
+            id = reqId,
+            cmd = "list_bookmarks",
+            error = null,
+        ) {
+            put(
+                "uri",
+                JsonPrimitive(mediaUri),
+            )
+            put(
+                "count",
+                JsonPrimitive(bookmarks.size),
+            )
+            put(
+                "bookmarks",
+                buildJsonArray {
+                    bookmarks.forEach { add(it.toBridgeJson()) }
+                },
+            )
+        }
+    }
+
+    private suspend fun handleAddBookmarkRpc(reqId: String?, request: JsonObject): JsonObject {
+        val player = mediaSession?.player
+        val mediaUri = request["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: player?.currentMediaItem?.mediaId
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "add_bookmark",
+                error = "no_active_media",
+            )
+        val repo = lectureBookmarkRepository
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "add_bookmark",
+                error = "bookmark_repository_unavailable",
+            )
+        val posMs = request["position_ms"]?.jsonPrimitive?.longOrNull
+            ?: request["positionMs"]?.jsonPrimitive?.longOrNull
+            ?: request["pos_ms"]?.jsonPrimitive?.longOrNull
+            ?: request["posMs"]?.jsonPrimitive?.longOrNull
+            ?: player?.currentPosition?.coerceAtLeast(0L)
+            ?: 0L
+        val label = request["label"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val created = repo.addBookmark(
+            mediaUri = mediaUri,
+            positionMs = posMs,
+            label = label,
+        )
+        broadcastBridgeEvent(event = "bookmark")
+        return buildBridgeResponse(
+            ok = true,
+            id = reqId,
+            cmd = "add_bookmark",
+            error = null,
+        ) {
+            put(
+                "bookmark",
+                created.toBridgeJson(),
+            )
+        }
+    }
+
+    private suspend fun handleRenameBookmarkRpc(reqId: String?, request: JsonObject): JsonObject {
+        val bookmarkId = request["bookmark_id"]?.jsonPrimitive?.longOrNull
+            ?: request["bookmarkId"]?.jsonPrimitive?.longOrNull
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "rename_bookmark",
+                error = "missing_bookmark_id",
+            )
+        val label = request["label"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val repo = lectureBookmarkRepository
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "rename_bookmark",
+                error = "bookmark_repository_unavailable",
+            )
+        repo.updateBookmarkLabel(
+            id = bookmarkId,
+            label = label,
+        )
+        broadcastBridgeEvent(event = "bookmark")
+        return buildBridgeResponse(
+            ok = true,
+            id = reqId,
+            cmd = "rename_bookmark",
+            error = null,
+        ) {
+            put(
+                "bookmarkId",
+                JsonPrimitive(bookmarkId),
+            )
+            put(
+                "label",
+                JsonPrimitive(label.trim()),
+            )
+        }
+    }
+
+    private suspend fun handleDeleteBookmarkRpc(reqId: String?, request: JsonObject): JsonObject {
+        val bookmarkId = request["bookmark_id"]?.jsonPrimitive?.longOrNull
+            ?: request["bookmarkId"]?.jsonPrimitive?.longOrNull
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "delete_bookmark",
+                error = "missing_bookmark_id",
+            )
+        val repo = lectureBookmarkRepository
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "delete_bookmark",
+                error = "bookmark_repository_unavailable",
+            )
+        repo.deleteBookmark(id = bookmarkId)
+        broadcastBridgeEvent(event = "bookmark")
+        return buildBridgeResponse(
+            ok = true,
+            id = reqId,
+            cmd = "delete_bookmark",
+            error = null,
+        ) {
+            put(
+                "bookmarkId",
+                JsonPrimitive(bookmarkId),
+            )
+        }
+    }
+
+    private suspend fun handleImportBookmarksRpc(reqId: String?, request: JsonObject): JsonObject {
+        val mediaUri = request["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: mediaSession?.player?.currentMediaItem?.mediaId
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "import_bookmarks",
+                error = "no_active_media",
+            )
+        val repo = lectureBookmarkRepository
+            ?: return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "import_bookmarks",
+                error = "bookmark_repository_unavailable",
+            )
+        val arrayPayload = (request["bookmarks"] as? JsonArray)
+            ?: (request["items"] as? JsonArray)
+        val textPayload = request["text"]?.jsonPrimitive?.contentOrNull
+            ?: request["content"]?.jsonPrimitive?.contentOrNull
+            ?: request["data"]?.jsonPrimitive?.contentOrNull
+        val parsed = when {
+            arrayPayload != null -> parseBookmarksFromJsonArray(arrayPayload)
+
+            textPayload != null -> parseBookmarks(textPayload)
+
+            else -> return buildBridgeResponse(
+                ok = false,
+                id = reqId,
+                cmd = "import_bookmarks",
+                error = "missing_bookmarks_payload",
+            )
+        }
+        val imported = repo.importBookmarks(
+            mediaUri = mediaUri,
+            items = parsed.map { it.positionMs to it.label },
+        )
+        if (imported.isNotEmpty()) {
+            broadcastBridgeEvent(event = "bookmark")
+        }
+        return buildBridgeResponse(
+            ok = true,
+            id = reqId,
+            cmd = "import_bookmarks",
+            error = null,
+        ) {
+            put(
+                "uri",
+                JsonPrimitive(mediaUri),
+            )
+            put(
+                "parsedCount",
+                JsonPrimitive(parsed.size),
+            )
+            put(
+                "importedCount",
+                JsonPrimitive(imported.size),
+            )
+            put(
+                "skippedCount",
+                JsonPrimitive(parsed.size - imported.size),
+            )
+            put(
+                "bookmarks",
+                buildJsonArray {
+                    imported.forEach { add(it.toBridgeJson()) }
+                },
+            )
         }
     }
 
@@ -1932,6 +2342,14 @@ class PlayerService : MediaSessionService() {
                 broadcastBridgeEvent(event = "bookmark")
             }
 
+            "set_floating_controls" -> {
+                updateFloatingControlsPreference(visible = command.on)
+            }
+
+            "toggle_floating_controls" -> {
+                updateFloatingControlsPreference(visible = null)
+            }
+
             "open_uri" -> {
                 val rawUri = command.uri?.takeIf { it.isNotBlank() } ?: return
                 launchPlayerUriOnDisplay(
@@ -1948,6 +2366,7 @@ class PlayerService : MediaSessionService() {
         id: String?,
         cmd: String?,
         error: String?,
+        extra: JsonObjectBuilder.() -> Unit = {},
     ): JsonObject = buildJsonObject {
         put(
             "ok",
@@ -1971,6 +2390,7 @@ class PlayerService : MediaSessionService() {
                 JsonPrimitive(error),
             )
         }
+        extra()
     }
 }
 
